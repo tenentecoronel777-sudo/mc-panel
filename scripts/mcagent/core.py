@@ -746,11 +746,20 @@ class PlayitManager:
                 log("playit: binário .tools/playitd ausente; túnel desativado")
                 return
             LOG_DIR.mkdir(parents=True, exist_ok=True)
+            RUN_DIR.mkdir(parents=True, exist_ok=True)
+            # O socket IPC padrão do playitd fica em diretório que não existe
+            # nos Codespaces; usar um caminho explícito dentro de run/.
+            sock = RUN_DIR / "playitd.sock"
+            try:
+                if sock.exists():
+                    sock.unlink()
+            except OSError:
+                pass
             with self.log_path.open("ab") as lf:
                 lf.write(f"\n===== playit iniciado ({time.strftime('%Y-%m-%d %H:%M:%S')}) =====\n".encode())
             f = self.log_path.open("ab")
             proc = subprocess.Popen(
-                [str(self.bin), f"--secret={self.secret}"],
+                [str(self.bin), f"--secret={self.secret}", "--socket-path", str(sock)],
                 stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                 cwd=str(ROOT), start_new_session=True,
             )
