@@ -120,13 +120,15 @@ No GitHub UI, vá em Settings → Codespaces → New codespace. A máquina recom
 ### Etapa F: playit.gg Tunnels
 
 1. Baixe `playit-linux-amd64 v2.1.1` (sha256: `b7ec3d5894257881b47b0955f67c5e23961338c934e5fdbbabfe44ad9330eb09`)
-2. No painel playit.gg, crie dois tunnels:
+2. No painel playit.gg, crie três tunnels:
    - **TCP:** `127.0.0.1:25565` (Java edition)
    - **UDP:** `127.0.0.1:19132` (Bedrock edition)
+   - **UDP:** `127.0.0.1:24454` (voz do Simple Voice Chat — jogo "MC: Simple Voice Chat")
 3. No painel mc-panel, vá em **Ajustes → Endereços** e cole os endereços gerados
 4. Exemplo de endereços:
    - Java: `analyzing-skating.tun.ply.gg:25565`
    - Bedrock: `analyzing-blacks.tun.ply.gg:19132`
+5. Endereço do túnel de voz: preencha a secret de Codespace `VOICE_HOST` com `host:porta` do túnel UDP 24454 (ou edite o default `DEFAULT_VOICE_HOST` em `scripts/bootstrap.py`). O bootstrap grava isso em `config/voicechat/voicechat-server.properties`.
 
 ### Etapa G: Primeiro Acesso
 
