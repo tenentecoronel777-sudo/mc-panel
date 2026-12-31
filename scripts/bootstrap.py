@@ -47,6 +47,11 @@ PLAYIT_URL = (
 )
 PLAYIT_SHA256 = "b7ec3d5894257881b47b0955f67c5e23961338c934e5fdbbabfe44ad9330eb09"
 
+# Túnel UDP do playit.gg que aponta para a porta local do Simple Voice Chat (24454).
+# Pode ser sobrescrito pela secret de Codespace VOICE_HOST.
+DEFAULT_VOICE_HOST = "sincerely-collapse.tun.ply.gg:32957"
+VOICE_PORT = os.environ.get("VOICE_CHAT_PORT", "24454")
+
 LAUNCHER_NAME = "fabric-server-launch.jar"
 EULA_TEXT = "# Aceito a EULA do Minecraft (https://aka.ms/MinecraftEULA)\neula=true\n"
 REMOVED_FILE = ".removed.json"
@@ -447,6 +452,10 @@ def _seed_configs_present() -> bool:
         (CONFIG_DIR / "Geyser-Fabric" / "config.yml").exists()
         and (CONFIG_DIR / "floodgate" / "config.yml").exists()
         and (CONFIG_DIR / "EasyAuth" / "main.conf").exists()
+        # Configs dos mods de voz/skin: se faltarem, roda o boot curto para gerá-los.
+        and (CONFIG_DIR / "voicechat" / "voicechat-server.properties").exists()
+        and (CONFIG_DIR / "bedrock-simple-voice" / "server.properties").exists()
+        and (CONFIG_DIR / "skinsrestorer" / "config.json").exists()
     )
 
 
@@ -597,6 +606,19 @@ def apply_configs() -> None:
                 changed.append("FastStats:" + key)
         except Exception as exc:  # noqa: BLE001
             log(f"AVISO: não foi possível ajustar FastStats: {exc}")
+
+    # Simple Voice Chat: porta UDP local + host público do túnel playit.gg.
+    # Sem voice_host os clientes tentariam conectar no host do Minecraft na porta 24454.
+    vc_server = CONFIG_DIR / "voicechat" / "voicechat-server.properties"
+    voice_host = os.environ.get("VOICE_HOST", DEFAULT_VOICE_HOST).strip()
+    try:
+        for key in set_properties(
+            vc_server,
+            {"port": VOICE_PORT, "voice_host": voice_host, "force_voice_chat": "false"},
+        ):
+            changed.append("VoiceChat:" + key)
+    except Exception as exc:  # noqa: BLE001
+        log(f"AVISO: não foi possível ajustar Simple Voice Chat: {exc}")
 
     if changed:
         log("configs ajustados: " + ", ".join(changed))

@@ -8,6 +8,8 @@ const ROLE_LABELS = {
   bugfix: 'Correção',
   crossplay: 'Crossplay',
   auth: 'Login',
+  voice: 'Voz',
+  skin: 'Skins',
   custom: 'Personalizado',
 };
 
@@ -19,6 +21,8 @@ const ROLE_ICONS = {
   bugfix: '🐞',
   crossplay: '🌐',
   auth: '🔐',
+  voice: '🎙️',
+  skin: '🎨',
   custom: '🧩',
 };
 
