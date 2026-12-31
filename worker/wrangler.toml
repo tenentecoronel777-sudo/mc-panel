@@ -16,7 +16,7 @@ run_worker_first = ["/api/*", "/internal/*"]
 [[d1_databases]]
 binding = "DB"
 database_name = "mc-panel"
-database_id = "COLE_AQUI_O_DATABASE_ID"
+database_id = "d6b3ebf1-1171-4c2d-9f02-774d8edc06c2"
 
 # Varredura a cada minuto: reconcilia Codespace/agente e limpa sessões antigas.
 [triggers]
@@ -24,7 +24,7 @@ crons = ["* * * * *"]
 
 [vars]
 # Dono do repositório e nome do repositório no GitHub (o Codespace roda a partir dele).
-GITHUB_OWNER = "SEU_USUARIO_GITHUB"
+GITHUB_OWNER = "tenentecoronel777-sudo"
 GITHUB_REPO = "mc-panel"
 # Máquina do Codespace (basicLinux32gb = 2 vCPU / 8 GB; confira o catálogo com: gh api /repos/{owner}/{repo}/codespaces/machines)
 CODESPACE_MACHINE = "basicLinux32gb"

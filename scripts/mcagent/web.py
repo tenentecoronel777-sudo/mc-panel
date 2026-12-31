@@ -255,21 +255,6 @@ def dispatch(method: str, path: str, qs: dict, body: bytes):
         core.PLAYIT.restart()
         return {"ok": True, "playit": core.PLAYIT.status()}
 
-    # ---------------- debug: run shell command ----------------
-    if method == "POST" and path == "/debug/shell":
-        data = parse_json_body(body)
-        cmd = data.get("cmd")
-        if not cmd:
-            raise ApiError(400, "cmd obrigatório")
-        import subprocess
-        try:
-            result = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=30, cwd=str(core.ROOT))
-            return {"stdout": result.stdout, "stderr": result.stderr, "returncode": result.returncode}
-        except subprocess.TimeoutExpired:
-            return {"stdout": "", "stderr": "timeout", "returncode": -1}
-        except Exception as e:
-            return {"stdout": "", "stderr": str(e), "returncode": -1}
-
     raise ApiError(404, "Rota não encontrada")
 
 
