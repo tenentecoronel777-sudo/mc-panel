@@ -8,6 +8,19 @@ cd "$ROOT"
 mkdir -p logs run
 export PATH="$HOME/.local/bin:$PATH"
 
+# Mantém o Codespace na última versão publicada no GitHub.
+# O painel (Worker) é publicado à parte; este checkout precisa acompanhar o repositório,
+# senão o bootstrap usaria mods.lock/configs antigos após novos deploys.
+if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  if timeout 45 git fetch --quiet origin main 2>>logs/agent.out; then
+    if ! git reset --hard --quiet origin/main 2>>logs/agent.out; then
+      echo "[start] aviso: falha ao aplicar origin/main; seguindo com a versão local." >&2
+    fi
+  else
+    echo "[start] aviso: não foi possível buscar atualizações no GitHub; seguindo com a versão local." >&2
+  fi
+fi
+
 PY="python3"
 if ! command -v python3 >/dev/null 2>&1; then
   PY="python"

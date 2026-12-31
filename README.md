@@ -8,7 +8,7 @@ O `mc-panel` é um painel web completo para administração de servidores Minecr
 
 - **Java + Bedrock crossplay** (contas oficiais e cracked via Geyser/Floodgate/EasyAuth)
 - **Painel proprietário** com login owner, controle de servidor, console, mods, arquivos, backups
-- **Otimização extrema** com 37 mods configurados (23 de otimização, 8 bibliotecas, outros)
+- **Otimização extrema** com 43 mods configurados (25 de otimização, voz Java+Bedrock, skins)
 - **Modos de operação**: idle 5 min → auto-shutdown, sessão máxima 4h → restart + janela de 5 min
 - **Execução em GitHub Codespaces** com agente Python + Node preview server
 
@@ -125,15 +125,20 @@ npx wrangler deploy
 - **Tempo até idle** (5 min → auto-shutdown)
 - **Sessão máxima** (4h → restart + janela de 5 min para juntar)
 
-### Mods (37 modulos)
+### Mods (43 módulos)
 
 | Role | Qtd | Exemplos |
 |------|-----|----------|
-| Otimização | 23 | Lithium, FerriteCore, Spark, Ksyxis, configurable, etc. |
-| Bibliotecas | 8 | FerriteCore, yungsrive Fabric API, etc. |
-| Outros | 6 | Chunky, debugify, Geyser, Floodgate, EasyAuth, ServerCore |
+| Otimização | 25 | Lithium, FerriteCore, C2ME, VMP, Krypton, ServerCore, TT20 |
+| Bibliotecas | 8 | Fabric API, Fabric Language Kotlin, TxniLib, etc. |
+| Outros | 10 | Chunky, Debugify, Geyser, Floodgate, EasyAuth, SkinRestorer, Simple Voice Chat, Bedrock Simple Voice, CrashExploitFixer |
 
-**Por que não 50 mods?** Após testes em Fabric 26.4.1, alguns mods causavam crashes no boot (`neruina`, `configurable`, `console-spam-fix-reborn` foram removidos). A configuração de 37 mods é o equilíbrio entre otimização e estabilidade comprovado.
+**Voz e skins (Java + Bedrock):**
+- **Simple Voice Chat** (Java): UDP 24454 via túnel playit.gg dedicado (`voice_host` configurado no bootstrap).
+- **Bedrock Simple Voice**: jogadores Bedrock usam `/voice` no navegador/Android via relay gerenciado (sem porta extra).
+- **SkinRestorer**: `/skin` para todos os jogadores (cracked/offline inclusive); skins Bedrock seguem via Geyser/Floodgate.
+
+**Por que não 50 mods?** Após testes em Fabric 26.4.1, alguns mods causavam crashes no boot (`neruina`, `configurable`, `console-spam-fix-reborn` foram removidos). A configuração de 43 mods é o equilíbrio entre otimização e estabilidade comprovado.
 
 ### Server Properties (editáveis pelo painel)
 
@@ -191,7 +196,7 @@ O agente Python já foi testado e confirma:
 1. **Cota GitHub Codespaces:** 120 core-hours/month ≈ 60h em 2 cores ≈ 15 sessões de 4h
 2. **ToS da GitHub:** Hospedar servidor de jogo em Codespaces pode violar termos de serviço
 3. **Credenciais necessárias:** Cloudflare, GitHub PAT, playit.gg secret — sem estas, o deploy não funciona
-4. **37 mods (não 50):** Estabilidade testada em Fabric 26.4.1; mods removidos causavam crashes no boot
+4. **43 mods (não 50):** Estabilidade testada em Fabric 26.4.1; mods removidos causavam crashes no boot
 
 ## Próximos Passos Após Fork
 
