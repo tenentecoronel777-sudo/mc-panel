@@ -1,0 +1,22 @@
+{
+  "name": "Painel do Servidor Minecraft",
+  "short_name": "Painel MC",
+  "description": "Ligue, desligue e administre o servidor Minecraft pelo celular ou PC.",
+  "lang": "pt-BR",
+  "dir": "ltr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#070b14",
+  "theme_color": "#070b14",
+  "categories": ["games", "utilities"],
+  "icons": [
+    {
+      "src": "/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

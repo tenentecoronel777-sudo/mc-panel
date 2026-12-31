@@ -1,0 +1,663 @@
+#!/usr/bin/env python3
+"""Bootstrap idempotente do servidor Fabric (Minecraft 26.4.1).
+
+O que ele faz (sempre pode ser executado de novo):
+  1. Baixa o launcher fixo do Fabric (0.20.1 / instalador 2.0.1) e confere o SHA-256.
+  2. Aceita a EULA e prepara o server.properties (senha do RCON aleatória e persistente).
+  3. Baixa/verifica por SHA-512 todos os mods de config/mods.lock.json.
+  4. Se os configs ainda não existem, faz um primeiro boot curto para gerá-los.
+  5. Aplica os ajustes de config (Geyser/Floodgate/EasyAuth/ServerCore/FastStats).
+  6. Instala o binário do agente playit.gg em .tools/ (se ainda não existir).
+
+Uso:
+  python3 scripts/bootstrap.py                # bootstrap completo
+  python3 scripts/bootstrap.py --mods-only    # só sincroniza mods (usado pelo agente)
+  python3 scripts/bootstrap.py --force-mods   # rebaixa todos os mods do lock
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SERVER_DIR = Path(os.environ.get("MC_SERVER_DIR", str(ROOT / "server"))).resolve()
+TOOLS_DIR = ROOT / ".tools"
+LOCK_PATH = ROOT / "config" / "mods.lock.json"
+MODS_DIR = SERVER_DIR / "mods"
+CONFIG_DIR = SERVER_DIR / "config"
+LOG_DIR = ROOT / "logs"
+
+USER_AGENT = "mc-panel-bootstrap/1.0 (+https://github.com/)"
+MODRINTH_UA = "mc-panel-bootstrap/1.0 (local build)"
+PLAYIT_VERSION = "2.1.1"
+PLAYIT_URL = (
+    f"https://github.com/playit-cloud/playit-agent/releases/download/"
+    f"v{PLAYIT_VERSION}/playit-linux-amd64"
+)
+PLAYIT_SHA256 = "b7ec3d5894257881b47b0955f67c5e23961338c934e5fdbbabfe44ad9330eb09"
+
+LAUNCHER_NAME = "fabric-server-launch.jar"
+EULA_TEXT = "# Aceito a EULA do Minecraft (https://aka.ms/MinecraftEULA)\neula=true\n"
+REMOVED_FILE = ".removed.json"
+MANIFEST_FILE = ".installed.json"
+BOOTSTRAPPED_MARKER = ".bootstrapped.json"
+
+
+def log(msg: str) -> None:
+    print(f"[bootstrap] {msg}", flush=True)
+
+
+# --------------------------------------------------------------------------- #
+# Utilidades de arquivo / download
+# --------------------------------------------------------------------------- #
+def sha_file(path: Path, algo: str) -> str:
+    h = hashlib.new(algo)
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def atomic_write_text(path: Path, text: str, mode: int | None = None) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8", newline="\n")
+    if mode is not None:
+        try:
+            os.chmod(tmp, mode)
+        except OSError:
+            pass
+    os.replace(tmp, path)
+
+
+def download(url: str, dest: Path, timeout: int = 120, retries: int = 3) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    part = dest.with_name(dest.name + ".part")
+    last_err: Exception | None = None
+    headers = {"User-Agent": MODRINTH_UA if "modrinth" in url else USER_AGENT}
+    for attempt in range(1, retries + 1):
+        try:
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=timeout) as resp, part.open("wb") as out:
+                shutil.copyfileobj(resp, out, length=1024 * 256)
+            if dest.exists():
+                dest.unlink()
+            os.replace(part, dest)
+            return
+        except Exception as exc:  # noqa: BLE001
+            last_err = exc
+            try:
+                part.unlink(missing_ok=True)
+            except OSError:
+                pass
+            if attempt < retries:
+                time.sleep(2 * attempt)
+    raise RuntimeError(f"Falha ao baixar {url}: {last_err}")
+
+
+def ensure_download(url: str, dest: Path, algo: str, expected: str, timeout: int = 180) -> bool:
+    """Baixa se necessário e confere o hash. Retorna True se baixou."""
+    expected = expected.lower()
+    if dest.exists():
+        try:
+            if sha_file(dest, algo).lower() == expected:
+                return False
+        except OSError:
+            pass
+    log(f"baixando {dest.name} ...")
+    download(url, dest, timeout=timeout)
+    got = sha_file(dest, algo).lower()
+    if got != expected:
+        dest.unlink(missing_ok=True)
+        raise RuntimeError(
+            f"Hash {algo} inválido para {dest.name}: esperado {expected}, obtido {got}"
+        )
+    return True
+
+
+def load_lock() -> dict:
+    return json.loads(LOCK_PATH.read_text(encoding="utf-8"))
+
+
+def _read_json(path: Path, default):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return default
+
+
+def _write_json(path: Path, data) -> None:
+    atomic_write_text(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+
+
+# --------------------------------------------------------------------------- #
+# Patchers de configuração (sem dependências externas)
+# --------------------------------------------------------------------------- #
+def set_properties(path: Path, updates: dict[str, str], add_missing: dict[str, str] | None = None) -> list[str]:
+    """Atualiza chaves key=value preservando o restante do arquivo."""
+    lines: list[str] = []
+    if path.exists():
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    seen: set[str] = set()
+    out: list[str] = []
+    changed: list[str] = []
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or stripped.startswith("!") or "=" not in line:
+            out.append(line)
+            continue
+        key = line.split("=", 1)[0].strip()
+        if key in updates:
+            seen.add(key)
+            new_line = f"{key}={updates[key]}"
+            if new_line != line:
+                changed.append(key)
+            out.append(new_line)
+        else:
+            out.append(line)
+    for key, value in updates.items():
+        if key not in seen:
+            out.append(f"{key}={value}")
+            changed.append(key)
+    for key, value in (add_missing or {}).items():
+        if key not in updates and key not in seen and not any(
+            l.split("=", 1)[0].strip() == key for l in out if "=" in l and not l.lstrip().startswith("#")
+        ):
+            out.append(f"{key}={value}")
+    new_text = "\n".join(out) + "\n"
+    old_text = path.read_text(encoding="utf-8", errors="replace") if path.exists() else None
+    if old_text != new_text:
+        atomic_write_text(path, new_text)
+    return changed
+
+
+def set_yaml_scalar(path: Path, yaml_path: tuple[str, ...], value: str) -> bool:
+    """Substitui um escalar em YAML simples por caminho de chaves (ex.: ('java','auth-type'))."""
+    if not path.exists():
+        return False
+    raw = path.read_text(encoding="utf-8", errors="replace")
+    lines = raw.splitlines()
+    stack: list[tuple[int, str]] = []
+    found = False
+    changed = False
+    out: list[str] = []
+    target = list(yaml_path)
+    key_re = re.compile(r"^(\s*)([A-Za-z0-9_.\-]+):(\s*(.*))?$")
+    for line in lines:
+        m = key_re.match(line)
+        if not m or line.lstrip().startswith("#"):
+            out.append(line)
+            continue
+        indent = len(m.group(1))
+        key = m.group(2)
+        rest = m.group(4) if m.group(4) is not None else ""
+        while stack and stack[-1][0] >= indent:
+            stack.pop()
+        current_path = [k for _, k in stack] + [key]
+        if current_path == target:
+            found = True
+            new_line = f"{m.group(1)}{key}: {value}"
+            if new_line != line:
+                changed = True
+            out.append(new_line)
+        else:
+            out.append(line)
+        # Um mapa começa quando não há valor escalar após ':' (ignorando comentário)
+        if rest.strip() == "" or rest.strip().startswith("#"):
+            stack.append((indent, key))
+    if found and changed:
+        atomic_write_text(path, "\n".join(out) + "\n")
+    return found and changed
+
+
+def set_conf_scalar(path: Path, key: str, value: str) -> bool:
+    """Substitui uma chave top-level em arquivos HOCON/.properties (key=value)."""
+    if not path.exists():
+        return False
+    raw = path.read_text(encoding="utf-8", errors="replace")
+    lines = raw.splitlines()
+    pattern = re.compile(rf"^(\s*){re.escape(key)}(\s*[=:]\s*)(.*)$")
+    found = False
+    changed = False
+    out: list[str] = []
+    for line in lines:
+        m = pattern.match(line)
+        if m and m.group(1) == "":
+            found = True
+            new_line = f"{key}{m.group(2)}{value}"
+            if new_line != line:
+                changed = True
+            out.append(new_line)
+        else:
+            out.append(line)
+    if found and changed:
+        atomic_write_text(path, "\n".join(out) + "\n")
+    return found and changed
+
+
+# --------------------------------------------------------------------------- #
+# Java
+# --------------------------------------------------------------------------- #
+def find_java() -> str:
+    java_home = os.environ.get("JAVA_HOME")
+    if java_home:
+        cand = Path(java_home) / "bin" / ("java.exe" if os.name == "nt" else "java")
+        if cand.exists():
+            return str(cand)
+    found = shutil.which("java")
+    if not found:
+        raise RuntimeError(
+            "Java não encontrado no PATH. O devcontainer usa a imagem Java 25; "
+            "instale o JDK 25 para rodar localmente."
+        )
+    return found
+
+
+def java_major(java: str) -> int | None:
+    try:
+        r = subprocess.run([java, "-version"], capture_output=True, text=True, timeout=30)
+        text = (r.stderr or "") + (r.stdout or "")
+        m = re.search(r'version "(\d+)(?:\.(\d+))?', text)
+        if not m:
+            return None
+        major = int(m.group(1))
+        if major == 1 and m.group(2):
+            major = int(m.group(2))
+        return major
+    except Exception:  # noqa: BLE001
+        return None
+
+
+# --------------------------------------------------------------------------- #
+# Mods
+# --------------------------------------------------------------------------- #
+def sync_mods(verbose: bool = True, force: bool = False) -> dict:
+    """Sincroniza mods/ com o lock. Respeita mods desativados (.disabled) e removidos."""
+    lock = load_lock()
+    MODS_DIR.mkdir(parents=True, exist_ok=True)
+    removed = set(_read_json(MODS_DIR / REMOVED_FILE, []))
+    old_manifest: dict = _read_json(MODS_DIR / MANIFEST_FILE, {})
+    new_manifest: dict = {}
+    downloaded: list[str] = []
+    disabled: list[str] = []
+
+    for mod in lock["mods"]:
+        slug = mod["slug"]
+        filename = mod["filename"]
+        target = MODS_DIR / filename
+        disabled_path = MODS_DIR / (filename + ".disabled")
+        expected = mod["sha512"].lower()
+
+        if slug in removed:
+            # Usuário removeu este mod opcional pelo painel: não baixar de novo.
+            target.unlink(missing_ok=True)
+            disabled_path.unlink(missing_ok=True)
+            continue
+
+        if force and slug not in removed:
+            target.unlink(missing_ok=True)
+
+        enabled_ok = target.exists() and sha_file(target, "sha512").lower() == expected
+        disabled_ok = disabled_path.exists() and sha_file(disabled_path, "sha512").lower() == expected
+
+        if enabled_ok:
+            if disabled_ok:
+                disabled_path.unlink(missing_ok=True)
+            new_manifest[slug] = {"file": filename, "disabled": False}
+            continue
+        if disabled_ok:
+            if target.exists():
+                target.unlink(missing_ok=True)
+            new_manifest[slug] = {"file": filename, "disabled": True}
+            disabled.append(filename)
+            continue
+
+        # Precisa baixar. Se havia um .disabled inválido, mantém desativado.
+        dest = disabled_path if (disabled_path.exists() and not target.exists()) else target
+        if verbose:
+            log(f"mod {slug}: baixando {filename}")
+        if dest == target:
+            disabled_path.unlink(missing_ok=True)
+        else:
+            target.unlink(missing_ok=True)
+        ensure_download(mod["url"], dest, "sha512", expected, timeout=180)
+        downloaded.append(filename)
+        is_disabled = dest == disabled_path
+        new_manifest[slug] = {"file": filename, "disabled": is_disabled}
+        if is_disabled:
+            disabled.append(filename)
+
+    # Remove arquivos gerenciados que saíram do lock (ex.: mod removido por incompatibilidade).
+    current_files = {m["filename"] for m in lock["mods"]}
+    for old_slug, info in (old_manifest or {}).items():
+        if old_slug not in new_manifest and isinstance(info, dict):
+            old_file = info.get("file")
+            if old_file and old_file not in current_files:
+                (MODS_DIR / old_file).unlink(missing_ok=True)
+                (MODS_DIR / (old_file + ".disabled")).unlink(missing_ok=True)
+
+    _write_json(MODS_DIR / MANIFEST_FILE, new_manifest)
+    return {"total": len(lock["mods"]), "downloaded": downloaded, "disabled": disabled}
+
+
+def playit_ensure(verbose: bool = True) -> Path | None:
+    """Baixa o daemon do playit.gg (Linux x86_64) para .tools/playitd."""
+    if os.name == "nt":
+        return None
+    dest = TOOLS_DIR / "playitd"
+    try:
+        ensure_download(PLAYIT_URL, dest, "sha256", PLAYIT_SHA256, timeout=180)
+        os.chmod(dest, 0o755)
+        return dest
+    except Exception as exc:  # noqa: BLE001
+        if verbose:
+            log(f"AVISO: não foi possível instalar o playitd: {exc}")
+        return None
+
+
+# --------------------------------------------------------------------------- #
+# Configurações do servidor
+# --------------------------------------------------------------------------- #
+def rcon_password() -> str:
+    path = SERVER_DIR / ".rcon_password"
+    if path.exists():
+        pw = path.read_text(encoding="utf-8").strip()
+        if pw:
+            return pw
+    pw = secrets.token_urlsafe(24)
+    atomic_write_text(path, pw + "\n", mode=0o600)
+    return pw
+
+
+def ensure_launcher(lock: dict) -> None:
+    launcher = lock["launcher"]
+    ensure_download(launcher["url"], SERVER_DIR / launcher["filename"], "sha256", launcher["sha256"])
+
+
+def ensure_eula() -> None:
+    eula = SERVER_DIR / "eula.txt"
+    if not eula.exists() or "eula=true" not in eula.read_text(encoding="utf-8", errors="replace"):
+        atomic_write_text(eula, EULA_TEXT)
+
+
+def ensure_server_properties() -> None:
+    path = SERVER_DIR / "server.properties"
+    pw = rcon_password()
+    initial = {
+        "motd": "Servidor Minecraft",
+        "server-port": "25565",
+        "server-ip": "127.0.0.1",
+        "online-mode": "true",
+        "enforce-secure-profile": "false",
+        "enable-rcon": "true",
+        "rcon.port": "25575",
+        "rcon.password": pw,
+        "max-players": "20",
+        "view-distance": "8",
+        "simulation-distance": "6",
+        "difficulty": "normal",
+        "gamemode": "survival",
+        "pause-when-empty-seconds": "0",
+        "white-list": "false",
+        "enable-status": "true",
+    }
+    if not path.exists():
+        text = "\n".join(f"{k}={v}" for k, v in initial.items()) + "\n"
+        atomic_write_text(path, text)
+        return
+    forced = {
+        "enable-rcon": "true",
+        "rcon.port": "25575",
+        "rcon.password": pw,
+        "server-port": "25565",
+        "server-ip": "127.0.0.1",
+        "online-mode": "true",
+        "enforce-secure-profile": "false",
+    }
+    defaults = {k: v for k, v in initial.items() if k not in forced}
+    set_properties(path, forced, add_missing=defaults)
+
+
+def _java_boot_args() -> list[str]:
+    return [
+        "-Xms" + os.environ.get("MC_XMS", "1G"),
+        "-Xmx" + os.environ.get("MC_XMX", "3G"),
+        "-Dfile.encoding=UTF-8",
+        "-Duser.language=en",
+        "-Duser.country=US",
+        "-jar",
+        LAUNCHER_NAME,
+        "--nogui",
+    ]
+
+
+def _seed_configs_present() -> bool:
+    return (
+        (CONFIG_DIR / "Geyser-Fabric" / "config.yml").exists()
+        and (CONFIG_DIR / "floodgate" / "config.yml").exists()
+        and (CONFIG_DIR / "EasyAuth" / "main.conf").exists()
+    )
+
+
+def seed_boot() -> None:
+    """Primeiro boot curto para gerar configs (Geyser, Floodgate, EasyAuth, etc.)."""
+    java = find_java()
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    log_path = LOG_DIR / "bootstrap-seed.log"
+    log("gerando configurações iniciais (primeiro boot, pode levar ~1-2 min)...")
+    cmd = [java, *_java_boot_args()]
+    env = dict(os.environ)
+    env.setdefault("JAVA_TOOL_OPTIONS", "")
+    t0 = time.time()
+    with log_path.open("w", encoding="utf-8", errors="replace") as logf:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(SERVER_DIR),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+            env=env,
+        )
+        tail: list[str] = []
+        ready = False
+        timed_out = False
+        assert proc.stdout is not None and proc.stdin is not None
+        import threading
+
+        def _pump() -> None:
+            for line in proc.stdout:
+                logf.write(line)
+                logf.flush()
+                tail.append(line.rstrip("\n"))
+                if len(tail) > 60:
+                    del tail[0]
+
+        reader = threading.Thread(target=_pump, daemon=True)
+        reader.start()
+        while time.time() - t0 < 420:
+            if any("Done (" in line for line in tail):
+                ready = True
+                break
+            if proc.poll() is not None:
+                break
+            time.sleep(0.5)
+        if not ready and proc.poll() is None:
+            timed_out = True
+        if ready:
+            try:
+                proc.stdin.write("stop\n")
+                proc.stdin.flush()
+            except OSError:
+                pass
+            try:
+                proc.wait(timeout=120)
+            except subprocess.TimeoutExpired:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=20)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+        else:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=20)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+        reader.join(timeout=5)
+    if not ready:
+        detail = "\n".join(tail[-25:])
+        reason = "tempo esgotado" if timed_out else "o processo terminou antes de ficar pronto"
+        raise RuntimeError(
+            f"Falha no boot inicial ({reason}). Veja {log_path}. Últimas linhas:\n{detail}"
+        )
+    log(f"configurações geradas em {time.time() - t0:.1f}s")
+
+
+def apply_configs() -> None:
+    """Ajusta configs dos mods para o modo online + Floodgate + EasyAuth."""
+    changed: list[str] = []
+
+    geyser = CONFIG_DIR / "Geyser-Fabric" / "config.yml"
+    for path, value in (
+        (("bedrock", "port"), os.environ.get("BEDROCK_PORT", "19132")),
+        (("bedrock", "transport"), os.environ.get("GEYSER_TRANSPORT", "nethernet")),
+        (("bedrock", "clone-remote-port"), "false"),
+        (("java", "auth-type"), "floodgate"),
+    ):
+        try:
+            if set_yaml_scalar(geyser, path, value):
+                changed.append("Geyser:" + ".".join(path))
+        except Exception as exc:  # noqa: BLE001
+            log(f"AVISO: não foi possível ajustar Geyser {path}: {exc}")
+
+    ea_main = CONFIG_DIR / "EasyAuth" / "main.conf"
+    for key, value in (
+        ("premium-auto-login", "true"),
+        ("floodgate-auto-login", "true"),
+        ("vanish-until-auth", "false"),
+    ):
+        try:
+            if set_conf_scalar(ea_main, key, value):
+                changed.append("EasyAuth:" + key)
+        except Exception as exc:  # noqa: BLE001
+            log(f"AVISO: não foi possível ajustar EasyAuth {key}: {exc}")
+
+    ea_ext = CONFIG_DIR / "EasyAuth" / "extended.conf"
+    try:
+        if set_conf_scalar(ea_ext, "min-password-length", "6"):
+            changed.append("EasyAuth:min-password-length")
+    except Exception as exc:  # noqa: BLE001
+        log(f"AVISO: não foi possível ajustar EasyAuth extended: {exc}")
+
+    floodgate = CONFIG_DIR / "floodgate" / "config.yml"
+    try:
+        if set_yaml_scalar(floodgate, ("username-prefix",), '"."'):
+            changed.append("Floodgate:username-prefix")
+    except Exception as exc:  # noqa: BLE001
+        log(f"AVISO: não foi possível ajustar Floodgate: {exc}")
+
+    # ServerCore: ativa o ajuste dinâmico (reduz distancia de visão/simulação e mobcap sob lag).
+    servercore = CONFIG_DIR / "servercore" / "config.yml"
+    for ypath, value in (
+        (("dynamic", "enabled"), "true"),
+        (("dynamic", "target-mspt"), "40"),
+    ):
+        try:
+            if set_yaml_scalar(servercore, ypath, value):
+                changed.append("ServerCore:" + ".".join(ypath))
+        except Exception as exc:  # noqa: BLE001
+            log(f"AVISO: não foi possível ajustar ServerCore: {exc}")
+
+    # FastStats (métricas anônimas): desligado por padrão.
+    faststats = CONFIG_DIR / "faststats" / "config.properties"
+    for key, value in (
+        ("enabled", "false"),
+        ("submitMetrics", "false"),
+        ("submitAdditionalMetrics", "false"),
+        ("submitErrors", "false"),
+    ):
+        try:
+            if set_conf_scalar(faststats, key, value):
+                changed.append("FastStats:" + key)
+        except Exception as exc:  # noqa: BLE001
+            log(f"AVISO: não foi possível ajustar FastStats: {exc}")
+
+    if changed:
+        log("configs ajustados: " + ", ".join(changed))
+    else:
+        log("configs já estavam ajustados")
+
+
+# --------------------------------------------------------------------------- #
+# Main
+# --------------------------------------------------------------------------- #
+def run_full(force_mods: bool = False) -> None:
+    t0 = time.time()
+    SERVER_DIR.mkdir(parents=True, exist_ok=True)
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    lock = load_lock()
+
+    ensure_launcher(lock)
+    ensure_eula()
+    ensure_server_properties()
+
+    stats = sync_mods(verbose=True, force=force_mods)
+    log(f"mods: {stats['total']} no lock | baixados agora: {len(stats['downloaded'])} | desativados: {len(stats['disabled'])}")
+
+    if os.name != "nt":
+        playit_ensure()
+
+    if not _seed_configs_present():
+        seed_boot()
+    apply_configs()
+
+    marker = {
+        "minecraft": lock["minecraft"],
+        "fabric_loader": lock["fabric_loader"],
+        "bootstrapped_at": int(time.time()),
+        "mods": stats["total"],
+    }
+    _write_json(SERVER_DIR / BOOTSTRAPPED_MARKER, marker)
+    jm = java_major(find_java())
+    if jm is not None and jm < 25:
+        log(f"AVISO: Java {jm} detectado; o Minecraft 26.4.1 exige Java 25+.")
+    log(f"pronto em {time.time() - t0:.1f}s | servidor em {SERVER_DIR}")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Bootstrap do servidor Fabric")
+    ap.add_argument("--mods-only", action="store_true", help="apenas sincroniza mods")
+    ap.add_argument("--force-mods", action="store_true", help="rebaixa todos os mods do lock")
+    args = ap.parse_args()
+    try:
+        if args.mods_only:
+            MODS_DIR.mkdir(parents=True, exist_ok=True)
+            stats = sync_mods(verbose=True, force=args.force_mods)
+            log(f"mods sincronizados: {stats}")
+            return 0
+        run_full(force_mods=args.force_mods)
+        return 0
+    except Exception as exc:  # noqa: BLE001
+        log(f"ERRO: {exc}")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

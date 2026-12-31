@@ -1,0 +1,27 @@
+# Runtime / segredos
+.env
+.env.*
+!.env.example
+*.local
+run/
+logs/
+.tools/
+server/
+node_modules/
+.wrangler/
+.dev.vars
+
+# Arquivos preservados que não fazem parte do projeto
+/debloat-admin.ps1
+/debloat-fix.ps1
+/debloat-user.ps1
+/debloat-backup/
+/molde-casa/
+/print-unigetui.png
+
+# Sistema / editores
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/

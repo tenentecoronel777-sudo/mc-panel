@@ -1,0 +1,48 @@
+name = "mc-panel"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+workers_dev = true
+
+# O painel (PWA) fica em ../web-panel e é servido pelo próprio Worker.
+# /api/* e /internal/* sempre passam pelo Worker; o resto é estático.
+[assets]
+directory = "../web-panel"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*", "/internal/*"]
+
+# Banco D1. Crie com: npx wrangler d1 create mc-panel
+# e troque o database_id pelo id retornado.
+[[d1_databases]]
+binding = "DB"
+database_name = "mc-panel"
+database_id = "COLE_AQUI_O_DATABASE_ID"
+
+# Varredura a cada minuto: reconcilia Codespace/agente e limpa sessões antigas.
+[triggers]
+crons = ["* * * * *"]
+
+[vars]
+# Dono do repositório e nome do repositório no GitHub (o Codespace roda a partir dele).
+GITHUB_OWNER = "SEU_USUARIO_GITHUB"
+GITHUB_REPO = "mc-panel"
+# Máquina do Codespace (basicLinux32gb = 2 vCPU / 8 GB; confira o catálogo com: gh api /repos/{owner}/{repo}/codespaces/machines)
+CODESPACE_MACHINE = "basicLinux32gb"
+# Tempo que o Codespace fica ligado sem atividade do editor (minutos). 240 = 4h.
+CODESPACE_IDLE_MINUTES = "240"
+# Porta pública do agente dentro do Codespace.
+AGENT_PORT = "8765"
+# Domínio de portas encaminhadas do Codespaces (normalmente app.github.dev).
+GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN = "app.github.dev"
+# Título exibido no painel.
+PANEL_TITLE = "Painel do Servidor"
+# Limites de ciclo de vida (devem ser iguais aos usados no agente, se você mudar lá).
+IDLE_SECONDS = "300"
+MAX_SESSION_SECONDS = "14400"
+JOIN_WINDOW_SECONDS = "300"
+
+# Segredos (NÃO coloque valores aqui). Configure com:
+#   npx wrangler secret put OWNER_USERNAME
+#   npx wrangler secret put OWNER_PASSWORD
+#   npx wrangler secret put GITHUB_PAT
+#   npx wrangler secret put AGENT_SECRET

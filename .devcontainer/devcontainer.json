@@ -1,0 +1,26 @@
+{
+  "name": "Servidor Minecraft + Painel",
+  "image": "mcr.microsoft.com/devcontainers/java:25-bookworm",
+  "features": {
+    "ghcr.io/devcontainers/features/python:1": {
+      "version": "3.13"
+    },
+    "ghcr.io/devcontainers/features/github-cli:1": {
+      "version": "latest"
+    }
+  },
+  "hostRequirements": {
+    "cpus": 2,
+    "memory": "8gb",
+    "storage": "32gb"
+  },
+  "forwardPorts": [8765],
+  "portsAttributes": {
+    "8765": {
+      "label": "Agente do Painel Minecraft",
+      "onAutoForward": "silent"
+    }
+  },
+  "remoteUser": "vscode",
+  "postStartCommand": "bash scripts/start.sh"
+}
