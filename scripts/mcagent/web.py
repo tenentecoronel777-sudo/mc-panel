@@ -79,7 +79,7 @@ def players_info() -> dict:
     core.refresh_live()
     with core.STATE_LOCK:
         names = list(core.STATE.get("players") or [])
-        maxp = core.STATE.get("max_players") or 20
+        maxp = core.STATE.get("max_players") or 50
     ops = []
     try:
         p = core.SERVER_DIR / "ops.json"

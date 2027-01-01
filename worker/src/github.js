@@ -93,6 +93,55 @@ export async function stopCodespace(env, name) {
   return gh(env, 'POST', `/user/codespaces/${encodeURIComponent(name)}/stop`);
 }
 
+// Garante que a porta do agente (8765) esteja pública no Codespace.
+// O GitHub volta a porta para privada após parar/retomar o Codespace, e o Worker
+// precisa conseguir falar com o agente por HTTPS direto (console, jogadores, etc.).
+// Usa a API de túneis do Codespaces com o token de gerenciamento de portas.
+export async function ensureAgentPortPublic(env, codespaceName, port = 8765) {
+  try {
+    const cs = await gh(env, 'GET', `/user/codespaces/${encodeURIComponent(codespaceName)}?internal=true`);
+    const tp = cs && cs.connection && cs.connection.tunnelProperties;
+    if (!tp || !tp.tunnelId) return false;
+    const token = tp.managePortsAccessToken || (cs.connection && cs.connection.managePortsAccessToken) || tp.connectAccessToken;
+    if (!token) return false;
+    const service = String(tp.serviceUri || `https://${tp.clusterId}.rel.tunnels.api.visualstudio.com/`).replace(/\/+$/, '');
+    const base = `${service}/tunnels/${encodeURIComponent(tp.tunnelId)}/ports/${Number(port)}?includePorts=true&api-version=2023-09-27-preview`;
+    const headers = {
+      Authorization: `Tunnel ${token}`,
+      'Content-Type': 'application/json;charset=UTF-8',
+      'User-Agent': 'mc-panel-worker',
+      Accept: 'application/json',
+    };
+    const cur = await fetch(base, { headers });
+    if (cur.ok) {
+      const data = await cur.json().catch(() => null);
+      const entries = (data && data.accessControl && data.accessControl.entries) || [];
+      if (entries.some((e) => e && e.type === 'Anonymous')) return true;
+      // Entrada existente está privada: recria como anônima (mesmo fluxo do gh CLI).
+      const del = await fetch(base, { method: 'DELETE', headers });
+      if (!del.ok && del.status !== 404) return false;
+    } else if (cur.status !== 404) {
+      return false;
+    }
+    const body = {
+      portNumber: Number(port),
+      labels: ['UserForwardedPort'],
+      protocol: 'http',
+      accessControl: { entries: [{ type: 'Anonymous', subjects: [], scopes: ['connect'] }] },
+      portForwardingUris: null,
+      inspectionUri: '',
+    };
+    const put = await fetch(base, {
+      method: 'PUT',
+      headers: { ...headers, 'If-None-Match': '*' },
+      body: JSON.stringify(body),
+    });
+    return put.ok;
+  } catch {
+    return false;
+  }
+}
+
 const CS_STOPPED = new Set(['Shutdown', 'Stopped', 'Deleted', 'Failed', 'Archived']);
 
 export function isCsStopped(state) {

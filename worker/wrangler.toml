@@ -27,7 +27,7 @@ crons = ["* * * * *"]
 GITHUB_OWNER = "tenentecoronel777-sudo"
 GITHUB_REPO = "mc-panel"
 # Máquina do Codespace (basicLinux32gb = 2 vCPU / 8 GB; confira o catálogo com: gh api /repos/{owner}/{repo}/codespaces/machines)
-CODESPACE_MACHINE = "basicLinux32gb"
+CODESPACE_MACHINE = "standardLinux32gb"
 # Tempo que o Codespace fica ligado sem atividade do editor (minutos). 240 = 4h.
 CODESPACE_IDLE_MINUTES = "240"
 # Porta pública do agente dentro do Codespace.

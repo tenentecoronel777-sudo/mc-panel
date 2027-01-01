@@ -135,7 +135,7 @@ def default_state() -> dict:
         "session_started_at": None,
         "idle_since": None,
         "players": [],
-        "max_players": 20,
+        "max_players": 50,
         "tps": None,
         "mspt": None,
         "warnings_sent": [],
@@ -265,8 +265,7 @@ def parse_player_list(output: str):
 # Servidor Minecraft
 # --------------------------------------------------------------------------- #
 def jvm_args() -> list[str]:
-    xms = os.environ.get("MC_XMS", "1G")
-    xmx = os.environ.get("MC_XMX", "3G")
+    xms, xmx = bootstrap.default_heap_sizes()
     return [
         f"-Xms{xms}", f"-Xmx{xmx}",
         "-XX:+UseG1GC", "-XX:+ParallelRefProcEnabled", "-XX:MaxGCPauseMillis=200",

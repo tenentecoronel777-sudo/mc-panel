@@ -479,6 +479,29 @@ def ensure_eula() -> None:
         atomic_write_text(eula, EULA_TEXT)
 
 
+def _mem_total_mb() -> int:
+    try:
+        for line in Path("/proc/meminfo").read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.startswith("MemTotal:"):
+                return int(line.split()[1]) // 1024
+    except Exception:  # noqa: BLE001
+        pass
+    return 8192
+
+
+def default_heap_sizes() -> tuple[str, str]:
+    """Heurística de heap para ~50 jogadores: metade da RAM do Codespace, entre 2G e 10G.
+
+    Pode ser sobrescrita por MC_XMS / MC_XMX (ex.: em Codespaces de 8 GB o padrão vira 1G/4G).
+    """
+    total = _mem_total_mb()
+    xmx_mb = max(2048, min(10240, int(total * 0.5 / 256) * 256))
+    xms_mb = 2048 if xmx_mb >= 3072 else 1024
+    xmx = os.environ.get("MC_XMX") or f"{xmx_mb // 1024}G"
+    xms = os.environ.get("MC_XMS") or f"{xms_mb // 1024}G"
+    return xms, xmx
+
+
 def ensure_server_properties() -> None:
     path = SERVER_DIR / "server.properties"
     pw = rcon_password()
@@ -491,7 +514,7 @@ def ensure_server_properties() -> None:
         "enable-rcon": "true",
         "rcon.port": "25575",
         "rcon.password": pw,
-        "max-players": "20",
+        "max-players": "50",
         "view-distance": "8",
         "simulation-distance": "6",
         "difficulty": "normal",
@@ -513,14 +536,26 @@ def ensure_server_properties() -> None:
         "online-mode": "true",
         "enforce-secure-profile": "false",
     }
+    # Atualiza o padrão antigo (20) para 50 sem sobrescrever um valor escolhido no painel.
+    current: dict[str, str] = {}
+    try:
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if "=" in line and not line.lstrip().startswith(("#", "!")):
+                k, v = line.split("=", 1)
+                current[k.strip()] = v.strip()
+    except OSError:
+        pass
+    if "max-players" not in current or current.get("max-players") == "20":
+        forced["max-players"] = "50"
     defaults = {k: v for k, v in initial.items() if k not in forced}
     set_properties(path, forced, add_missing=defaults)
 
 
 def _java_boot_args() -> list[str]:
+    xms, xmx = default_heap_sizes()
     return [
-        "-Xms" + os.environ.get("MC_XMS", "1G"),
-        "-Xmx" + os.environ.get("MC_XMX", "3G"),
+        f"-Xms{xms}",
+        f"-Xmx{xmx}",
         "-Dfile.encoding=UTF-8",
         "-Duser.language=en",
         "-Duser.country=US",

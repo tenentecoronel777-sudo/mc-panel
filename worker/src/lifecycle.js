@@ -4,6 +4,7 @@ import { getAppSettings, getState, setAppSetting, setState } from './db.js';
 import { agentJson, deriveAgentUrl, tryAgentStatus } from './agent.js';
 import {
   createCodespace,
+  ensureAgentPortPublic,
   getCodespace,
   getRepo,
   isCsStopped,
@@ -45,7 +46,7 @@ export function publicState(st) {
     last_error: st.last_error || null,
     pending_action: st.pending_action || null,
     players: st.players || 0,
-    max_players: st.max_players || 20,
+    max_players: st.max_players || 50,
     peak_players: st.peak_players || 0,
     auto_restarts: st.auto_restarts || 0,
     woken_by: st.woken_by || null,
@@ -240,6 +241,7 @@ async function finalizeStopped(env, patch) {
     server_state: 'stopped',
     agent_url: null,
     codespace_state: 'Shutdown',
+    port_public_at: null,
   });
   return getState(env);
 }
@@ -288,6 +290,12 @@ export async function reconcile(env, opts = {}) {
 
   // ------------------------------------------------------------------ RUNNING
   if (st.desired === 'running') {
+    // Porta 8765 precisa ser pública para o Worker acessar o agente via HTTPS.
+    // O GitHub volta a porta para privada após parar/retomar o Codespace.
+    if (cs && csState === 'Available' && !st.port_public_at) {
+      const port = Number(env.AGENT_PORT || 8765) || 8765;
+      if (await ensureAgentPortPublic(env, cs.name, port)) patch.port_public_at = now;
+    }
     if (!cs) {
       // Procura um Codespace do repositório ou cria um novo.
       try {
@@ -348,6 +356,7 @@ export async function reconcile(env, opts = {}) {
         last_heartbeat_at: null,
         server_state: 'stopped',
         agent_url: null,
+        port_public_at: null,
       });
       return getState(env);
     }
@@ -446,7 +455,11 @@ export async function reconcile(env, opts = {}) {
 
     if (st2.server_state === 'starting') {
       patchWithUrl.state = 'booting';
-      patchWithUrl.pending_action = null;
+      // Um reinício pendente não pode ser limpo aqui: o agente ainda precisa recebê-lo.
+      if (st2.pending_action !== 'restart') {
+        patchWithUrl.pending_action = null;
+        patchWithUrl.pending_payload = null;
+      }
       patchWithUrl.last_error = null;
       await setState(env, patchWithUrl);
       return getState(env);

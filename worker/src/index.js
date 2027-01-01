@@ -186,9 +186,9 @@ async function apiRoute(request, env, ctx, url) {
           throw new HttpError(409, 'O servidor não está ligado. Use Iniciar.');
         }
         // Phone home: define comando 'restart'. O agente executa via heartbeat.
+        // Não altera server_state: o servidor continua rodando até o agente buscar o comando.
         await setState(env, {
           state: 'booting',
-          server_state: 'starting',
           pending_action: 'restart',
           pending_payload: makeCmdPayload('restart'),
           stop_reason: null,

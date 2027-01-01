@@ -83,11 +83,16 @@ export async function ensureSchema(env) {
   if (!schemaPromise) {
     schemaPromise = (async () => {
       await env.DB.batch(SCHEMA.map((sql) => env.DB.prepare(sql)));
-      // Migração: adicionar pending_payload se não existir (tabelas criadas antes)
-      try {
-        await env.DB.prepare('ALTER TABLE panel_state ADD COLUMN pending_payload TEXT').run();
-      } catch {
-        // Coluna já existe, ignora
+      // Migração: colunas adicionadas depois da criação inicial da tabela
+      for (const sql of [
+        'ALTER TABLE panel_state ADD COLUMN pending_payload TEXT',
+        'ALTER TABLE panel_state ADD COLUMN port_public_at INTEGER',
+      ]) {
+        try {
+          await env.DB.prepare(sql).run();
+        } catch {
+          // Coluna já existe, ignora
+        }
       }
     })().catch((err) => {
       schemaPromise = null;
@@ -99,7 +104,7 @@ export async function ensureSchema(env) {
 
 const STATE_COLUMNS = new Set([
   'desired', 'state', 'codespace_name', 'codespace_state', 'agent_url', 'last_heartbeat_at',
-  'last_event_id', 'last_error', 'stop_reason', 'stop_requested_at', 'pending_action', 'pending_payload', 'action_deadline', 'players',
+  'last_event_id', 'last_error', 'stop_reason', 'stop_requested_at', 'pending_action', 'pending_payload', 'action_deadline', 'players', 'port_public_at',
   'max_players', 'server_state', 'peak_players', 'auto_restarts', 'woken_by', 'desired_changed_at',
   'desired_changed_by', 'repo_id', 'last_github_check_at', 'totp_secret', 'totp_pending',
   'totp_enabled', 'updated_at',
