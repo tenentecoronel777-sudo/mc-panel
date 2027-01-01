@@ -665,19 +665,40 @@ def apply_configs() -> None:
     changed: list[str] = []
 
     geyser = CONFIG_DIR / "Geyser-Fabric" / "config.yml"
+    geyser_transport = os.environ.get("GEYSER_TRANSPORT", "nethernet")
     for path, value in (
         (("bedrock", "port"), os.environ.get("BEDROCK_PORT", "19132")),
-        # "both" aceita RakNet (UDP, usado por celular/console no "Adicionar servidor") e NetherNet.
-        # "nethernet" sozinho quebra conexao Bedrock via playit/UDP (clientes RakNet nao conectam).
-        (("bedrock", "transport"), os.environ.get("GEYSER_TRANSPORT", "both")),
+        # Bedrock 26.60+ (mobile/console) conecta via NetherNet (TCP signaling + UDP WebRTC).
+        # O tunel playit "Minecraft Bedrock (NetherNet)" faz o signaling externo (NXS) e encaminha UDP.
+        # "nethernet" e o modo correto para esse tunel; "both" exige webrtc-port UDP separado (nao exposto no playit).
+        (("bedrock", "transport"), geyser_transport),
         (("bedrock", "clone-remote-port"), "false"),
         (("java", "auth-type"), "floodgate"),
     ):
         try:
             if set_yaml_scalar(geyser, path, value):
-                changed.append("Geyser:" + ".".join(path))
-        except Exception as exc:  # noqa: BLE001
-            log(f"AVISO: nao foi possivel ajustar Geyser {path}: {exc}")
+                changed.append(f"Geyser {'/'.join(path)}={value}")
+        except Exception as exc:
+            log(f"AVISO: nao foi possivel ajustar Geyser {'.'.join(path)}: {exc}")
+
+    # Playit NetherNet: registrar no servico NXS com token privado do tunel.
+    # Sem isso o Geyser nao anuncia o servidor no endpoint do playit e o Bedrock mobile falha (Terracotta/erro de conexao).
+    geyser_nxs_token = os.environ.get("GEYSER_NXS_TOKEN", "").strip()
+    geyser_nxs_endpoint = os.environ.get("GEYSER_NXS_ENDPOINT", "https://agent.warden.cloud").strip()
+    if geyser_transport in {"nethernet", "both"} and geyser_nxs_token:
+        for path, value in (
+            (("bedrock", "signaling", "mode"), "nxs"),
+            (("bedrock", "signaling", "nxs", "token"), geyser_nxs_token),
+            (("bedrock", "signaling", "nxs", "endpoint"), geyser_nxs_endpoint),
+        ):
+            try:
+                if set_yaml_scalar(geyser, path, value):
+                    label = "***" if path[-1] == "token" else value
+                    changed.append(f"Geyser {'/'.join(path)}={label}")
+            except Exception as exc:
+                log(f"AVISO: nao foi possivel ajustar Geyser {'.'.join(path)}: {exc}")
+    elif geyser_transport in {"nethernet", "both"} and not geyser_nxs_token:
+        log("AVISO: GEYSER_NXS_TOKEN nao definido; Bedrock mobile (NetherNet/playit) pode falhar ate configurar o token do tunel.")
 
     ea_main = CONFIG_DIR / "EasyAuth" / "main.conf"
     for key, value in (
