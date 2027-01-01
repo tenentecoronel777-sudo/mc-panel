@@ -28,6 +28,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -56,6 +57,7 @@ LAUNCHER_NAME = "fabric-server-launch.jar"
 EULA_TEXT = "# Aceito a EULA do Minecraft (https://aka.ms/MinecraftEULA)\neula=true\n"
 REMOVED_FILE = ".removed.json"
 MANIFEST_FILE = ".installed.json"
+PATCHED_FILE = ".patched.json"
 BOOTSTRAPPED_MARKER = ".bootstrapped.json"
 
 
@@ -287,15 +289,89 @@ def java_major(java: str) -> int | None:
 # --------------------------------------------------------------------------- #
 # Mods
 # --------------------------------------------------------------------------- #
+def _rewrite_jar(path: Path, transform) -> bool:
+    """Reescreve um jar aplicando transform(name, data) -> bytes|None (None remove a entrada)."""
+    tmp = path.with_name(path.name + ".patch")
+    changed = False
+    with zipfile.ZipFile(path, "r") as src, \
+            zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as dst:
+        for info in src.infolist():
+            data = src.read(info.filename)
+            new_data = transform(info.filename, data)
+            if new_data is None:
+                changed = True
+                continue
+            if new_data != data:
+                changed = True
+            zi = zipfile.ZipInfo(info.filename, date_time=info.date_time)
+            zi.compress_type = info.compress_type
+            zi.external_attr = info.external_attr
+            dst.writestr(zi, new_data)
+    if not changed:
+        tmp.unlink(missing_ok=True)
+        return False
+    os.replace(tmp, path)
+    return True
+
+
+def patch_mod_jar(filename: str, path: Path) -> bool:
+    """Correções de compatibilidade em jars oficiais (documentadas por mod).
+
+    - anti-esp V2.1.2.R (fabric-26.4): fabric.mod.json declara minecraft "26.4" exato,
+      embora o Modrinth o liste para 26.4.1; trocamos por um range compatível.
+    - lazyyyyy 0.16.8: container com jars internos para 1.20.1/1.21.1/26.x usando o mesmo
+      id; o Fabric Loader escolhe o de 1.21.1 e falha. Mantemos só o jar de 26.x.
+    """
+    if filename == "anti-esp-V2.1.2.R-fabric-26.4.jar":
+        def _fix_meta(name: str, data: bytes) -> bytes:
+            if name != "fabric.mod.json":
+                return data
+            meta = json.loads(data.decode("utf-8-sig"))
+            depends = meta.get("depends") or {}
+            if depends.get("minecraft") == "26.4":
+                depends["minecraft"] = ">=26.4 <26.5"
+                meta["depends"] = depends
+                return json.dumps(meta, ensure_ascii=False).encode("utf-8")
+            return data
+        return _rewrite_jar(path, _fix_meta)
+
+    if filename == "lazyyyyy-0.16.8.jar":
+        def _drop_legacy(name: str, data: bytes) -> bytes | None:
+            if name.startswith("META-INF/jars/lazyyyyy-0.16.8-fabric-"):
+                if name.endswith("-20.1.jar") or name.endswith("-21.1.jar"):
+                    return None
+            return data
+        return _rewrite_jar(path, _drop_legacy)
+
+    return False
+
+
 def sync_mods(verbose: bool = True, force: bool = False) -> dict:
     """Sincroniza mods/ com o lock. Respeita mods desativados (.disabled) e removidos."""
     lock = load_lock()
     MODS_DIR.mkdir(parents=True, exist_ok=True)
     removed = set(_read_json(MODS_DIR / REMOVED_FILE, []))
     old_manifest: dict = _read_json(MODS_DIR / MANIFEST_FILE, {})
+    patched: dict = _read_json(MODS_DIR / PATCHED_FILE, {})
     new_manifest: dict = {}
     downloaded: list[str] = []
     disabled: list[str] = []
+
+    def _matches(path: Path, expected: str, filename: str) -> bool:
+        h = sha_file(path, "sha512").lower()
+        if h == expected:
+            return True
+        recorded = str(patched.get(filename) or "").lower()
+        return bool(recorded) and h == recorded
+
+    def _ensure_patched(path: Path, filename: str, expected: str) -> None:
+        h = sha_file(path, "sha512").lower()
+        if h != expected:
+            return  # já está na versão corrigida
+        if patch_mod_jar(filename, path):
+            patched[filename] = sha_file(path, "sha512").lower()
+            if verbose:
+                log(f"mod {filename}: correção de compatibilidade aplicada")
 
     for mod in lock["mods"]:
         slug = mod["slug"]
@@ -313,17 +389,19 @@ def sync_mods(verbose: bool = True, force: bool = False) -> dict:
         if force and slug not in removed:
             target.unlink(missing_ok=True)
 
-        enabled_ok = target.exists() and sha_file(target, "sha512").lower() == expected
-        disabled_ok = disabled_path.exists() and sha_file(disabled_path, "sha512").lower() == expected
+        enabled_ok = target.exists() and _matches(target, expected, filename)
+        disabled_ok = disabled_path.exists() and _matches(disabled_path, expected, filename)
 
         if enabled_ok:
             if disabled_ok:
                 disabled_path.unlink(missing_ok=True)
+            _ensure_patched(target, filename, expected)
             new_manifest[slug] = {"file": filename, "disabled": False}
             continue
         if disabled_ok:
             if target.exists():
                 target.unlink(missing_ok=True)
+            _ensure_patched(disabled_path, filename, expected)
             new_manifest[slug] = {"file": filename, "disabled": True}
             disabled.append(filename)
             continue
@@ -337,6 +415,10 @@ def sync_mods(verbose: bool = True, force: bool = False) -> dict:
         else:
             target.unlink(missing_ok=True)
         ensure_download(mod["url"], dest, "sha512", expected, timeout=180)
+        if patch_mod_jar(filename, dest):
+            patched[filename] = sha_file(dest, "sha512").lower()
+            if verbose:
+                log(f"mod {filename}: correção de compatibilidade aplicada")
         downloaded.append(filename)
         is_disabled = dest == disabled_path
         new_manifest[slug] = {"file": filename, "disabled": is_disabled}
@@ -353,6 +435,7 @@ def sync_mods(verbose: bool = True, force: bool = False) -> dict:
                 (MODS_DIR / (old_file + ".disabled")).unlink(missing_ok=True)
 
     _write_json(MODS_DIR / MANIFEST_FILE, new_manifest)
+    _write_json(MODS_DIR / PATCHED_FILE, patched)
     return {"total": len(lock["mods"]), "downloaded": downloaded, "disabled": disabled}
 
 
@@ -455,7 +538,7 @@ def _seed_configs_present() -> bool:
         # Configs dos mods de voz/skin: se faltarem, roda o boot curto para gerá-los.
         and (CONFIG_DIR / "voicechat" / "voicechat-server.properties").exists()
         and (CONFIG_DIR / "bedrock-simple-voice" / "server.properties").exists()
-        and (CONFIG_DIR / "skinsrestorer" / "config.json").exists()
+        and (CONFIG_DIR / "skinrestorer" / "config.json").exists()
     )
 
 
