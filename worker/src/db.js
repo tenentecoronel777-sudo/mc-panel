@@ -83,6 +83,12 @@ export async function ensureSchema(env) {
   if (!schemaPromise) {
     schemaPromise = (async () => {
       await env.DB.batch(SCHEMA.map((sql) => env.DB.prepare(sql)));
+      // Migração: adicionar pending_payload se não existir (tabelas criadas antes)
+      try {
+        await env.DB.prepare('ALTER TABLE panel_state ADD COLUMN pending_payload TEXT').run();
+      } catch {
+        // Coluna já existe, ignora
+      }
     })().catch((err) => {
       schemaPromise = null;
       throw err;
