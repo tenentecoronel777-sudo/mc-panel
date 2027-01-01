@@ -8,6 +8,15 @@ cd "$ROOT"
 mkdir -p logs run
 export PATH="$HOME/.local/bin:$PATH"
 
+# Torna a porta do agente (8765) pública no Codespace para o Worker conseguir conectar.
+# O gh CLI já vem autenticado no Codespace (via GITHUB_TOKEN).
+if command -v gh >/dev/null 2>&1; then
+  echo "[start] Tornando porta ${AGENT_PORT:-8765} pública..."
+  if ! gh codespace ports visibility -c "$CODESPACE_NAME" "${AGENT_PORT:-8765}:public" 2>>logs/agent.out; then
+    echo "[start] aviso: não foi possível tornar a porta pública via gh CLI." >&2
+  fi
+fi
+
 # Mantém o Codespace na última versão publicada no GitHub.
 # O painel (Worker) é publicado à parte; este checkout precisa acompanhar o repositório,
 # senão o bootstrap usaria mods.lock/configs antigos após novos deploys.
