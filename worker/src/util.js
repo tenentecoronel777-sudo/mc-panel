@@ -244,3 +244,8 @@ export function envInt(value, fallback) {
   const n = parseInt(String(value ?? ''), 10);
   return Number.isFinite(n) ? n : fallback;
 }
+
+export function log(msg) {
+  const ts = new Date().toISOString();
+  console.log(`[${ts}] ${msg}`);
+}

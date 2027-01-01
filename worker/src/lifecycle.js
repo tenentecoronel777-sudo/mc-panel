@@ -11,7 +11,7 @@ import {
   startCodespace,
   stopCodespace,
 } from './github.js';
-import { envInt, nowSec } from './util.js';
+import { envInt, log, nowSec } from './util.js';
 
 export const STOP_REASONS = new Set(['idle', 'join_window', 'manual', 'console', 'crash', 'codespace_stop', 'shutdown']);
 
@@ -324,128 +324,130 @@ export async function reconcile(env, opts = {}) {
       return getState(env);
     }
 
-    // Codespace disponível: conversa com o agente.
+    // Codespace disponível: confia no heartbeat do agente (phone home).
+    // Não tenta conectar na porta 8765 porque ela não é pública no Codespace.
     const targetUrl = deriveAgentUrl(env, cs.name);
-    const probe = { ...st, ...patch, codespace_name: cs.name, codespace_state: 'Available', agent_url: targetUrl };
-    const live = await tryAgentStatus(env, probe, 7000);
-    const age = now - (st.desired_changed_at || now);
+    const patchWithUrl = { ...patch, codespace_name: cs.name, codespace_state: 'Available', agent_url: targetUrl };
 
-    if (!live) {
-      // Agente ainda não respondeu (postStart/bootstrap) ou morreu.
-      if (st.last_heartbeat_at && now - st.last_heartbeat_at > 180) {
-        return initialStateError(
-          env,
-          { ...patch, pending_action: 'stop_codespace', stop_requested_at: now },
-          'O agente parou de responder (heartbeat vencido). O Codespace será desligado; ligue novamente.',
-        );
-      }
-      if (age > 900) {
-        return initialStateError(
-          env,
-          { ...patch, pending_action: 'stop_codespace', stop_requested_at: now },
-          'O Codespace ligou, mas o agente do painel não conectou em 15 minutos. Confira os logs do Codespace e as secrets (WORKER_URL, AGENT_SECRET).',
-        );
-      }
-      await setState(env, {
-        ...patch,
-        state: 'booting',
-        pending_action: st.pending_action || 'start',
-        agent_url: null,
-        last_error: null,
-      });
-      return getState(env);
-    }
+    // Verifica se o agente fez heartbeat recente (< 120s). Se sim, usa os dados salvos no estado.
+    const age = now - (st.last_heartbeat_at || 0);
+    const hasFreshHeartbeat = age < 120;
 
-    // Agente respondeu: sincroniza dados e decide.
-    patch.agent_url = targetUrl;
-    patch.last_heartbeat_at = now;
-    const srvState = live.server_state || 'stopped';
-    patch.players = live.players_count || 0;
-    if (live.max_players) patch.max_players = live.max_players;
-    patch.server_state = srvState;
-    patch.peak_players = Math.max(st.peak_players || 0, srvState === 'running' ? live.players_count || 0 : 0);
-
-    if (srvState === 'running') {
-      patch.state = 'running';
-      patch.pending_action = null;
-      patch.last_error = null;
-      patch.stop_requested_at = null;
-      await setState(env, patch);
-      if (st.state !== 'running') await openSession(env, { ...st, ...patch }, now);
-      return getState(env);
-    }
-
-    if (srvState === 'starting') {
-      patch.state = 'booting';
-      patch.pending_action = null;
-      patch.last_error = null;
-      await setState(env, patch);
-      return getState(env);
-    }
-
-    if (srvState === 'stopping') {
-      patch.state = 'booting';
-      patch.last_error = null;
-      await setState(env, patch);
-      return getState(env);
-    }
-
-    // srvState === 'stopped'
-    const ev = live.last_event;
-    const freshEvent = ev && ev.id && ev.id !== st.last_event_id && ev.type === 'server_stopped';
-    if (freshEvent) {
-      const evPatch = await applyAgentEvent(env, { ...st, ...patch }, ev, now);
-      if (evPatch) {
-        await setState(env, { ...patch, ...evPatch });
-        if (depth < 1) return reconcile(env, { force: true, _depth: depth + 1 });
+    if (!hasFreshHeartbeat) {
+      // Fallback: tenta conectar no agente (útil no primeiro boot, antes do primeiro heartbeat)
+      const probe = { ...st, ...patchWithUrl };
+      const live = await tryAgentStatus(env, probe, 7000);
+      if (!live) {
+        // Agente ainda não respondeu
+        if (st.last_heartbeat_at && now - st.last_heartbeat_at > 180) {
+          return initialStateError(
+            env,
+            { ...patch, pending_action: 'stop_codespace', stop_requested_at: now },
+            'O agente parou de responder (heartbeat vencido). O Codespace será desligado; ligue novamente.',
+          );
+        }
+        if (age > 900) {
+          return initialStateError(
+            env,
+            { ...patch, pending_action: 'stop_codespace', stop_requested_at: now },
+            'O Codespace ligou, mas o agente do painel não conectou em 15 minutos.',
+          );
+        }
+        await setState(env, {
+          ...patch,
+          state: 'booting',
+          pending_action: st.pending_action || 'start',
+          agent_url: null,
+          last_error: null,
+        });
         return getState(env);
       }
+      // Agente respondeu via fallback: sincroniza
+      patchWithUrl.last_heartbeat_at = now;
+      patchWithUrl.server_state = live.server_state || 'stopped';
+      patchWithUrl.players = live.players_count || 0;
+      if (live.max_players) patchWithUrl.max_players = live.max_players;
+      await setState(env, patchWithUrl);
+      return getState(env);
     }
 
-    // Sem evento novo: o servidor precisa subir de novo (primeiro start, restart ou pós-4h).
-    try {
-      await agentJson(env, probe, '/power/start', { method: 'POST', timeoutMs: 8000 });
-      patch.state = 'booting';
-      patch.server_state = 'starting';
-      patch.pending_action = null;
-      patch.last_error = null;
-      patch.stop_requested_at = null;
-      patch.players = 0;
-      await setState(env, patch);
-      return getState(env);
-    } catch (err) {
-      if (now - (st.last_heartbeat_at || 0) > 120) {
-        return initialStateError(env, patch, `O agente respondeu, mas o servidor não iniciou: ${err.message}`);
-      }
-      await setState(env, patch);
+    // Heartbeat recente: usa dados já salvos no estado (atualizados pelo handleHeartbeat)
+    const fresh = await getState(env);
+    patchWithUrl.server_state = fresh.server_state || 'stopped';
+    patchWithUrl.players = fresh.players || 0;
+    if (fresh.max_players) patchWithUrl.max_players = fresh.max_players;
+    patchWithUrl.last_heartbeat_at = fresh.last_heartbeat_at;
+    await setState(env, patchWithUrl);
+    const st2 = await getState(env);
+
+    if (st2.server_state === 'running') {
+      patchWithUrl.state = 'running';
+      patchWithUrl.pending_action = null;
+      patchWithUrl.last_error = null;
+      patchWithUrl.stop_requested_at = null;
+      await setState(env, patchWithUrl);
+      if (st.state !== 'running') await openSession(env, { ...st, ...patchWithUrl }, now);
       return getState(env);
     }
-  }
+
+    if (st2.server_state === 'starting') {
+      patchWithUrl.state = 'booting';
+      patchWithUrl.pending_action = null;
+      patchWithUrl.last_error = null;
+      await setState(env, patchWithUrl);
+      return getState(env);
+    }
+
+    if (st2.server_state === 'stopping') {
+      patchWithUrl.state = 'booting';
+      patchWithUrl.last_error = null;
+      await setState(env, patchWithUrl);
+      return getState(env);
+    }
+
+    // server_state === 'stopped': precisa iniciar o servidor via pending_action (phone home)
+    // Define pending_action se ainda não estiver definido
+    if (!st2.pending_action && st2.desired === 'running') {
+      await setState(env, { ...patchWithUrl, pending_action: 'start', pending_payload: null });
+      return getState(env);
+    }
+
+    // Se já tem pending_action e o servidor ainda está stopped, espera o agente processar
+    if (st2.pending_action === 'start') {
+      patchWithUrl.state = 'booting';
+      await setState(env, patchWithUrl);
+      return getState(env);
+    }
+
+    // Sem pending_action e desired não é running: servidor parado
+    patchWithUrl.state = 'stopped';
+    patchWithUrl.pending_action = null;
+    await setState(env, patchWithUrl);
+    return getState(env);
 
   // ------------------------------------------------------------------ STOPPED
   if (!cs || isCsStopped(csState)) {
     return finalizeStopped(env, patch);
   }
 
-  // Ainda ligado: se o agente está parando o Minecraft, espera ele terminar (até 55s)
-  // antes de desligar o Codespace, para o mundo ser salvo com calma.
+  // Ainda ligado: se o agente está parando o Minecraft (via phone home), aguarda heartbeat confirmar
   if (st.pending_action === 'stop' && now - (st.stop_requested_at || 0) < 55) {
-    const probe = { ...st, ...patch, codespace_name: cs.name, agent_url: deriveAgentUrl(env, cs.name) };
-    const live = await tryAgentStatus(env, probe, 5000);
-    if (live && live.server_state && live.server_state !== 'stopped') {
+    const fresh = await getState(env);
+    // Se o heartbeat recente já mostrou server_state stopped, avança para stop_codespace
+    if (fresh.server_state === 'stopped' || fresh.state === 'stopping') {
+      patch.pending_action = 'stop_codespace';
+      patch.server_state = 'stopped';
+      patch.players = 0;
+    } else {
+      // Ainda esperando o agente parar o servidor
       await setState(env, {
         ...patch,
         state: 'stopping',
-        server_state: live.server_state,
+        server_state: fresh.server_state || 'stopping',
         pending_action: 'stop',
-        agent_url: probe.agent_url,
-        last_heartbeat_at: now,
       });
       return getState(env);
     }
-    patch.pending_action = 'stop_codespace';
-    patch.server_state = 'stopped';
-    patch.players = 0;
   }
 
   const stopPatch = { ...patch, state: 'stopping', pending_action: 'stop_codespace', players: 0 };

@@ -9,7 +9,11 @@ export function deriveAgentUrl(env, codespaceName) {
 }
 
 export function resolveAgentUrl(env, st) {
+  // Prioridade 1: URL explícita via env (ex.: túnel playit.gg para o agente)
+  if (env.AGENT_URL) return env.AGENT_URL;
+  // Prioridade 2: URL salva no estado (do último heartbeat bem-sucedido)
   if (st && st.agent_url) return st.agent_url;
+  // Prioridade 3: deriva do Codespace (port forwarding do GitHub)
   return deriveAgentUrl(env, st && st.codespace_name);
 }
 

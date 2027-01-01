@@ -147,6 +147,7 @@ async function apiRoute(request, env, ctx, url) {
           stop_reason: null,
           last_error: null,
           stop_requested_at: null,
+          last_heartbeat_at: null,
           players: 0,
           desired_changed_at: now,
           desired_changed_by: 'painel',
@@ -161,27 +162,19 @@ async function apiRoute(request, env, ctx, url) {
         if (st.desired === 'stopped' && st.state === 'stopped') {
           return json({ ok: true, already: true, state: publicState(st) });
         }
-        let agentOk = false;
-        const csAlive = st.codespace_state === 'Available' || ['running', 'booting'].includes(st.state);
-        if (csAlive) {
-          try {
-            await agentRequest(env, st, '/power/stop', { method: 'POST', timeoutMs: 8000 });
-            agentOk = true;
-          } catch {
-            agentOk = false;
-          }
-        }
+        // Phone home: define comando 'stop'. O agente executa via heartbeat.
         await setState(env, {
           desired: 'stopped',
           state: 'stopping',
-          pending_action: agentOk ? 'stop' : 'stop_codespace',
+          pending_action: 'stop',
+          pending_payload: null,
           stop_requested_at: now,
           stop_reason: 'manual',
           desired_changed_at: now,
           desired_changed_by: 'painel',
           last_error: null,
         });
-        await audit(env, request, session.username, 'power_stop', agentOk ? 'agente avisado' : 'codespace direto');
+        await audit(env, request, session.username, 'power_stop', 'phone-home');
         ctx.waitUntil(reconcile(env, { force: true }).catch(() => {}));
         return json({ ok: true, state: publicState(await getState(env)) });
       }
@@ -190,11 +183,12 @@ async function apiRoute(request, env, ctx, url) {
         if (st.desired !== 'running' || st.state === 'stopped') {
           throw new HttpError(409, 'O servidor não está ligado. Use Iniciar.');
         }
-        await forwardJson(env, st, '/power/restart', 'POST', {}, 10000);
+        // Phone home: define comando 'restart'. O agente executa via heartbeat.
         await setState(env, {
           state: 'booting',
           server_state: 'starting',
           pending_action: 'restart',
+          pending_payload: null,
           stop_reason: null,
           last_error: null,
           players: 0,
@@ -474,10 +468,18 @@ async function internalRoute(request, env, ctx, url) {
 
     if (route === '/internal/heartbeat') {
       const st = await handleHeartbeat(env, body);
+      // Retorna comando pendente para o agente executar (phone home pattern)
+      const cmdResp = { ok: true };
+      if (st.pending_action) {
+        cmdResp.command = st.pending_action;
+        cmdResp.payload = st.pending_payload ? JSON.parse(st.pending_payload) : {};
+        // Limpa o comando após enviar (o agente vai confirmar via próximo heartbeat)
+        await setState(env, { pending_action: null, pending_payload: null });
+      }
       if (st.pending_action === 'stop_codespace' || st.pending_action === 'restart') {
         ctx.waitUntil(reconcile(env, { force: true }).catch(() => {}));
       }
-      return json({ ok: true });
+      return json(cmdResp);
     }
     if (route === '/internal/event') {
       const st = await handleAgentEvent(env, body);

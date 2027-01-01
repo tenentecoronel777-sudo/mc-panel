@@ -35,6 +35,7 @@ const SCHEMA = [
     stop_reason TEXT,
     stop_requested_at INTEGER,
     pending_action TEXT,
+    pending_payload TEXT,
     action_deadline INTEGER,
     players INTEGER NOT NULL DEFAULT 0,
     max_players INTEGER,
@@ -92,7 +93,7 @@ export async function ensureSchema(env) {
 
 const STATE_COLUMNS = new Set([
   'desired', 'state', 'codespace_name', 'codespace_state', 'agent_url', 'last_heartbeat_at',
-  'last_event_id', 'last_error', 'stop_reason', 'stop_requested_at', 'pending_action', 'action_deadline', 'players',
+  'last_event_id', 'last_error', 'stop_reason', 'stop_requested_at', 'pending_action', 'pending_payload', 'action_deadline', 'players',
   'max_players', 'server_state', 'peak_players', 'auto_restarts', 'woken_by', 'desired_changed_at',
   'desired_changed_by', 'repo_id', 'last_github_check_at', 'totp_secret', 'totp_pending',
   'totp_enabled', 'updated_at',

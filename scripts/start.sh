@@ -8,10 +8,11 @@ cd "$ROOT"
 mkdir -p logs run
 export PATH="$HOME/.local/bin:$PATH"
 
-# O túnel do agente (porta 8765) agora é gerenciado pelo playit.gg (4º túnel).
-# O Worker conecta via AGENT_URL (ex.: https://sincerely-agent.tun.ply.gg:XXXXX).
-# Não precisamos mais do gh CLI para port forwarding.
-echo "[start] Agente usará túnel playit.gg (configure AGENT_URL no Worker)."
+# URL do Worker (painel Cloudflare) para o agente fazer heartbeat (phone home)
+export WORKER_URL="${WORKER_URL:-https://mc-panel.painel-minecraft.workers.dev}"
+
+# O túnel do agente (porta 8765) não é mais necessário: o agente chama o Worker via heartbeat.
+echo "[start] Agente usará phone-home via WORKER_URL=$WORKER_URL."
 
 # Mantém o Codespace na última versão publicada no GitHub.
 # O painel (Worker) é publicado à parte; este checkout precisa acompanhar o repositório,

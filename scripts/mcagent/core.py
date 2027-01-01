@@ -708,7 +708,7 @@ def heartbeat_loop() -> None:
     warned = False
     while True:
         try:
-            status, _ = http_post_json(
+            status, body = http_post_json(
                 f"{WORKER_URL}/internal/heartbeat", build_heartbeat(),
                 {"X-Agent-Secret": AGENT_SECRET}, timeout=12.0,
             )
@@ -717,11 +717,41 @@ def heartbeat_loop() -> None:
                 warned = True
             elif status < 400:
                 warned = False
+                # Processa comando pendente do Worker (phone home pattern)
+                try:
+                    data = json.loads(body or "{}")
+                    cmd = data.get("command")
+                    if cmd:
+                        payload = data.get("payload") or {}
+                        log(f"comando recebido do Worker: {cmd} payload={payload}")
+                        process_worker_command(cmd, payload)
+                except Exception as exc:  # noqa: BLE001
+                    log(f"falha ao processar comando do Worker: {exc}")
         except Exception as exc:  # noqa: BLE001
             if not warned:
                 log(f"falha no heartbeat: {exc}")
                 warned = True
         time.sleep(20.0)
+
+
+def process_worker_command(cmd: str, payload: dict) -> None:
+    """Executa um comando recebido do Worker via heartbeat (phone home)."""
+    try:
+        if cmd == "start":
+            ok, msg = SERVER.start(actor="painel")
+            log(f"start via phone-home: ok={ok} msg={msg}")
+        elif cmd == "stop":
+            SERVER.stop(reason="manual", auto=False, wait_seconds=60.0)
+            log("stop via phone-home: executado")
+        elif cmd == "restart":
+            SERVER.stop(reason="manual", auto=False, wait_seconds=60.0)
+            time.sleep(2)
+            SERVER.start(actor="painel")
+            log("restart via phone-home: executado")
+        else:
+            log(f"comando desconhecido do Worker: {cmd}")
+    except Exception as exc:  # noqa: BLE001
+        log(f"erro executando comando '{cmd}' do Worker: {exc}")
 
 
 # --------------------------------------------------------------------------- #
