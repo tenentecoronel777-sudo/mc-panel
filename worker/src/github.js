@@ -104,7 +104,11 @@ export async function ensureAgentPortPublic(env, codespaceName, port = 8765) {
     if (!tp || !tp.tunnelId) return false;
     const token = tp.managePortsAccessToken || (cs.connection && cs.connection.managePortsAccessToken) || tp.connectAccessToken;
     if (!token) return false;
-    const service = String(tp.serviceUri || `https://${tp.clusterId}.rel.tunnels.api.visualstudio.com/`).replace(/\/+$/, '');
+    // O token de gerenciamento só funciona no cluster do Codespace; o endpoint
+    // global (serviceUri) responde 404 "tunnel was not found".
+    const service = String(
+      tp.clusterId ? `https://${tp.clusterId}.rel.tunnels.api.visualstudio.com/` : tp.serviceUri || '',
+    ).replace(/\/+$/, '');
     const base = `${service}/tunnels/${encodeURIComponent(tp.tunnelId)}/ports/${Number(port)}?includePorts=true&api-version=2023-09-27-preview`;
     const headers = {
       Authorization: `Tunnel ${token}`,
