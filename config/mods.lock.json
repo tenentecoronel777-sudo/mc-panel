@@ -613,6 +613,62 @@
                      "url":  "https://cdn.modrinth.com/data/29nX8CUQ/versions/OUl1lZQT/BedrockSimpleVoice-Fabric-Universal-0.5.0.jar",
                      "sha512":  "1115fd0e60112b24cad9880ee1cb4fa95c2d075b9529655d57dc863f7757cc0d4014a7fd0a91f3d100003be85ef848f74e33aa33e59bd5f63b66c8b7fb32a4de",
                      "size":  9022123
+                 },
+                 {
+                     "slug":  "sentry",
+                     "name":  "Sentry",
+                     "role":  "security",
+                     "required":  true,
+                     "protected":  false,
+                     "version":  "1.7.0-fabric-26.4",
+                     "version_id":  "UuSmhrgs",
+                     "channel":  "release",
+                     "filename":  "Sentry-1.7.0-fabric-26.4.jar",
+                     "url":  "https://cdn.modrinth.com/data/Jq8QKc9J/versions/UuSmhrgs/Sentry-1.7.0-fabric-26.4.jar",
+                     "sha512":  "f2cf58cfa99a0e5321d1af338ad07b5de9b25f675db765f0f5307bb4ed536b0c528e53151cab00c3b19a987b8b2b411e45211c7e846273863bee16b96bf7ec4f",
+                     "size":  378375
+                 },
+                 {
+                     "slug":  "panda-anti-exploit",
+                     "name":  "Panda Anti-Exploit",
+                     "role":  "security",
+                     "required":  true,
+                     "protected":  false,
+                     "version":  "2.1.17+26.4.1",
+                     "version_id":  "9ecrPF0J",
+                     "channel":  "release",
+                     "filename":  "panda-anti-exploit-2.1.17+26.4.1.jar",
+                     "url":  "https://cdn.modrinth.com/data/WKkRQmXJ/versions/9ecrPF0J/panda-anti-exploit-2.1.17%2B26.4.1.jar",
+                     "sha512":  "a58052a4b94f2824babc51fd291e43d731d7e717a0c3fc26b47723600ddf839a71f7cd0fa07e8b63fe04de50f9e460a590ee067d3ed12c9e92e8a57aabe81457",
+                     "size":  340940
+                 },
+                 {
+                     "slug":  "anti-esp",
+                     "name":  "Anti-ESP",
+                     "role":  "security",
+                     "required":  true,
+                     "protected":  false,
+                     "version":  "V2.1.2.R",
+                     "version_id":  "uZoLWhnw",
+                     "channel":  "release",
+                     "filename":  "anti-esp-V2.1.2.R-fabric-26.4.jar",
+                     "url":  "https://cdn.modrinth.com/data/O9XKJmZJ/versions/uZoLWhnw/anti-esp-V2.1.2.R-fabric-26.4.jar",
+                     "sha512":  "a8172e2729fb2c07577f09c1b4732ae87fa1fac7649ee0da9b44865e96b841b2709f2868cffecdada3dfd98d0e2fc12c6a9ac3a16dc96c1d4e26716b245b5d58",
+                     "size":  271258
+                 },
+                 {
+                     "slug":  "libjf",
+                     "name":  "LibJF",
+                     "role":  "library",
+                     "required":  true,
+                     "protected":  true,
+                     "version":  "26.4.3",
+                     "version_id":  "rqb3oRVK",
+                     "channel":  "release",
+                     "filename":  "libjf-26.4.3.jar",
+                     "url":  "https://cdn.modrinth.com/data/QwZpRkYJ/versions/rqb3oRVK/libjf-26.4.3.jar",
+                     "sha512":  "76d02564589d1b83f97c8c1776305701b0beec396f79ce79496dc404fa701d3414a9505ac63350b06277a8d4bc5c58c13da40b5b7409bdc0b0220666268e7af7",
+                     "size":  1655778
                  }
              ]
 }

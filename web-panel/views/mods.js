@@ -10,6 +10,7 @@ const ROLE_LABELS = {
   auth: 'Login',
   voice: 'Voz',
   skin: 'Skins',
+  security: 'Segurança',
   custom: 'Personalizado',
 };
 
@@ -23,6 +24,7 @@ const ROLE_ICONS = {
   auth: '🔐',
   voice: '🎙️',
   skin: '🎨',
+  security: '🛡️',
   custom: '🧩',
 };
 
