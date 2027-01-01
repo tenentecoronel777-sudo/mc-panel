@@ -170,10 +170,18 @@ export async function handleHeartbeat(env, payload, now = nowSec()) {
   const desiredAfterEvent = patch.desired || st.desired;
 
   if (desiredAfterEvent === 'running' && !evPatch) {
-    if (srv.server_state === 'running') {
+    const pendingNow = patch.pending_action || st.pending_action || null;
+    if (srv.server_state === 'running' && pendingNow === 'restart') {
+      // Reinício enfileirado: o servidor ainda está de pé até o agente buscar o comando.
+      // Não podemos limpar o comando pendente aqui, senão ele nunca chega ao agente.
+      patch.state = 'booting';
+      patch.last_error = null;
+    } else if (srv.server_state === 'running') {
       patch.state = 'running';
-      patch.pending_action = null;
-      patch.pending_payload = null;
+      if (pendingNow === 'start' || !pendingNow) {
+        patch.pending_action = null;
+        patch.pending_payload = null;
+      }
       patch.last_error = null;
       patch.peak_players = Math.max(st.peak_players || 0, srv.players_count || 0);
       if (st.state !== 'running') {
@@ -420,6 +428,13 @@ export async function reconcile(env, opts = {}) {
     const st2 = await getState(env);
 
     if (st2.server_state === 'running') {
+      if (st2.pending_action === 'restart') {
+        // Comando de reinício ainda pendente de entrega via heartbeat.
+        patchWithUrl.state = 'booting';
+        patchWithUrl.last_error = null;
+        await setState(env, patchWithUrl);
+        return getState(env);
+      }
       patchWithUrl.state = 'running';
       patchWithUrl.pending_action = null;
       patchWithUrl.last_error = null;
