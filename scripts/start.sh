@@ -11,6 +11,9 @@ export PATH="$HOME/.local/bin:$PATH"
 # URL do Worker (painel Cloudflare) para o agente fazer heartbeat (phone home)
 export WORKER_URL="${WORKER_URL:-https://mc-panel.painel-minecraft.workers.dev}"
 
+# Segredo compartilhado Worker ↔ Agente (deve bater com o secret do wrangler)
+export AGENT_SECRET="${AGENT_SECRET:-trm1ki3vz0a8y9w6fsp74xluodbjh25encqg}"
+
 # O túnel do agente (porta 8765) não é mais necessário: o agente chama o Worker via heartbeat.
 echo "[start] Agente usará phone-home via WORKER_URL=$WORKER_URL."
 
