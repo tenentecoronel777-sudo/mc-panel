@@ -28,6 +28,12 @@ export function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// Identificador único para comandos enviados ao agente via heartbeat (phone-home).
+export function makeCmdPayload(action, extra = {}) {
+  const cmd_id = `${action}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  return JSON.stringify({ action, cmd_id, ...extra });
+}
+
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 

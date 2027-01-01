@@ -701,15 +701,21 @@ def build_heartbeat() -> dict:
     }
 
 
+LAST_CMD_ID: str = ""
+
+
 def heartbeat_loop() -> None:
+    global LAST_CMD_ID
     if not WORKER_URL:
         log("WORKER_URL não definido: heartbeat desativado (o painel não conseguirá falar com este agente)")
         return
     warned = False
     while True:
         try:
+            payload = build_heartbeat()
+            payload["last_cmd_id"] = LAST_CMD_ID or None
             status, body = http_post_json(
-                f"{WORKER_URL}/internal/heartbeat", build_heartbeat(),
+                f"{WORKER_URL}/internal/heartbeat", payload,
                 {"X-Agent-Secret": AGENT_SECRET}, timeout=12.0,
             )
             if status >= 400 and not warned:
@@ -717,14 +723,21 @@ def heartbeat_loop() -> None:
                 warned = True
             elif status < 400:
                 warned = False
-                # Processa comando pendente do Worker (phone home pattern)
+                # Processa comando pendente do Worker (phone home pattern).
+                # http_post_json já devolve o JSON decodificado (dict); aceita str por segurança.
                 try:
-                    data = json.loads(body or "{}")
+                    data = body if isinstance(body, dict) else json.loads(body or "{}")
                     cmd = data.get("command")
-                    if cmd:
-                        payload = data.get("payload") or {}
-                        log(f"comando recebido do Worker: {cmd} payload={payload}")
-                        process_worker_command(cmd, payload)
+                    cmd_id = str(data.get("cmd_id") or "")
+                    if cmd and (not cmd_id or cmd_id != LAST_CMD_ID):
+                        if cmd_id:
+                            LAST_CMD_ID = cmd_id
+                        cmd_payload = data.get("payload") or {}
+                        log(f"comando recebido do Worker: {cmd} (id={cmd_id or 'sem-id'}) payload={cmd_payload}")
+                        # Executa em thread separada para não bloquear o heartbeat
+                        threading.Thread(
+                            target=process_worker_command, args=(cmd, cmd_payload), daemon=True,
+                        ).start()
                 except Exception as exc:  # noqa: BLE001
                     log(f"falha ao processar comando do Worker: {exc}")
         except Exception as exc:  # noqa: BLE001
@@ -744,8 +757,8 @@ def process_worker_command(cmd: str, payload: dict) -> None:
             SERVER.stop(reason="manual", auto=False, wait_seconds=60.0)
             log("stop via phone-home: executado")
         elif cmd == "restart":
-            SERVER.stop(reason="manual", auto=False, wait_seconds=60.0)
-            time.sleep(2)
+            SERVER.stop(reason="restart", auto=False, wait_seconds=60.0)
+            time.sleep(1)
             SERVER.start(actor="painel")
             log("restart via phone-home: executado")
         else:

@@ -11,7 +11,7 @@ import {
   startCodespace,
   stopCodespace,
 } from './github.js';
-import { envInt, log, nowSec } from './util.js';
+import { envInt, log, makeCmdPayload, nowSec } from './util.js';
 
 export const STOP_REASONS = new Set(['idle', 'join_window', 'manual', 'console', 'crash', 'codespace_stop', 'shutdown']);
 
@@ -109,13 +109,17 @@ export async function applyAgentEvent(env, st, ev, now = nowSec()) {
     } else if (reason === 'max_session') {
       // 4h atingido: encerra a sessão e inicia outra (nova janela de 5 min para alguém entrar).
       patch.pending_action = 'restart';
+      patch.pending_payload = makeCmdPayload('restart');
       patch.state = 'booting';
       patch.server_state = 'stopped';
       patch.players = 0;
       patch.auto_restarts = (st.auto_restarts || 0) + 1;
       patch.last_error = null;
     } else if (reason === 'restart' || reason === 'restore') {
-      patch.pending_action = 'restart';
+      // Reinício feito pelo próprio agente (comando via phone-home ou restauração de backup):
+      // não enfileira outro restart, apenas acompanha o próximo início.
+      patch.pending_action = null;
+      patch.pending_payload = null;
       patch.state = 'booting';
       patch.server_state = 'stopped';
       patch.players = 0;
@@ -123,6 +127,7 @@ export async function applyAgentEvent(env, st, ev, now = nowSec()) {
       patch.server_state = 'stopped';
       patch.players = 0;
       patch.pending_action = 'restart';
+      patch.pending_payload = makeCmdPayload('restart');
     }
   }
   return patch;
@@ -133,6 +138,19 @@ export async function handleHeartbeat(env, payload, now = nowSec()) {
   const st = await getState(env);
   const srv = payload.server || {};
   const patch = { last_heartbeat_at: now };
+
+  // Confirmação (ack) do comando pendente enviado ao agente via heartbeat.
+  if (payload.last_cmd_id && st.pending_payload) {
+    try {
+      const pp = JSON.parse(st.pending_payload);
+      if (pp && pp.cmd_id && String(pp.cmd_id) === String(payload.last_cmd_id)) {
+        patch.pending_action = null;
+        patch.pending_payload = null;
+      }
+    } catch {
+      // payload inválido: ignora
+    }
+  }
 
   if (payload.agent_url) patch.agent_url = String(payload.agent_url);
   else if (!st.agent_url && payload.codespace_name) patch.agent_url = deriveAgentUrl(env, payload.codespace_name);
@@ -155,21 +173,30 @@ export async function handleHeartbeat(env, payload, now = nowSec()) {
     if (srv.server_state === 'running') {
       patch.state = 'running';
       patch.pending_action = null;
+      patch.pending_payload = null;
       patch.last_error = null;
       patch.peak_players = Math.max(st.peak_players || 0, srv.players_count || 0);
       if (st.state !== 'running') {
         const opened = await openSession(env, st, now);
         if (opened) patch.peak_players = srv.players_count || 0;
       }
-    } else if (srv.server_state === 'starting' || srv.server_state === 'stopping') {
+    } else if (srv.server_state === 'starting') {
+      patch.state = 'booting';
+      // Servidor já está subindo: comando de start cumpriu seu papel.
+      if ((patch.pending_action || st.pending_action) === 'start') {
+        patch.pending_action = null;
+        patch.pending_payload = null;
+      }
+    } else if (srv.server_state === 'stopping') {
       patch.state = 'booting';
     } else if (srv.server_state === 'stopped') {
       if (st.state === 'running') patch.state = 'booting'; // reconciliação decide reiniciar
     }
   } else if (desiredAfterEvent === 'stopped' && !evPatch) {
     patch.players = 0;
-    if (st.desired === 'stopped' && srv.server_state === 'stopped' && st.pending_action === 'stop') {
+    if (srv.server_state === 'stopped' || srv.server_state === 'stopping') {
       patch.pending_action = 'stop_codespace';
+      patch.pending_payload = null;
     }
     if (st.state !== 'stopped' && st.state !== 'error') patch.state = 'stopping';
   } else if (evPatch && (evPatch.desired === 'stopped' || evPatch.pending_action === 'restart')) {
@@ -306,15 +333,25 @@ export async function reconcile(env, opts = {}) {
         ...patch,
         state: 'starting_codespace',
         pending_action: 'start',
+        pending_payload: makeCmdPayload('start'),
         stop_requested_at: null,
         players: 0,
         last_error: null,
+        last_heartbeat_at: null,
+        server_state: 'stopped',
+        agent_url: null,
       });
       return getState(env);
     }
 
     if (CS_BOOTING.has(stateName) || stateName === 'Starting') {
-      await setState(env, { ...patch, state: 'starting_codespace', pending_action: st.pending_action || 'start' });
+      await setState(env, {
+        ...patch,
+        state: 'starting_codespace',
+        pending_action: st.pending_action || 'start',
+        last_heartbeat_at: null,
+        server_state: 'stopped',
+      });
       return getState(env);
     }
 
@@ -330,7 +367,9 @@ export async function reconcile(env, opts = {}) {
     const patchWithUrl = { ...patch, codespace_name: cs.name, codespace_state: 'Available', agent_url: targetUrl };
 
     // Verifica se o agente fez heartbeat recente (< 120s). Se sim, usa os dados salvos no estado.
-    const age = now - (st.last_heartbeat_at || 0);
+    // Sem heartbeat ainda: conta o tempo desde o pedido de ligar (não desde epoch).
+    const hbRef = st.last_heartbeat_at || st.desired_changed_at || now;
+    const age = Math.max(0, now - hbRef);
     const hasFreshHeartbeat = age < 120;
 
     if (!hasFreshHeartbeat) {
@@ -408,12 +447,12 @@ export async function reconcile(env, opts = {}) {
     // server_state === 'stopped': precisa iniciar o servidor via pending_action (phone home)
     // Define pending_action se ainda não estiver definido
     if (!st2.pending_action && st2.desired === 'running') {
-      await setState(env, { ...patchWithUrl, pending_action: 'start', pending_payload: null });
+      await setState(env, { ...patchWithUrl, pending_action: 'start', pending_payload: makeCmdPayload('start') });
       return getState(env);
     }
 
     // Se já tem pending_action e o servidor ainda está stopped, espera o agente processar
-    if (st2.pending_action === 'start') {
+    if (st2.pending_action === 'start' || st2.pending_action === 'restart') {
       patchWithUrl.state = 'booting';
       await setState(env, patchWithUrl);
       return getState(env);
@@ -424,33 +463,35 @@ export async function reconcile(env, opts = {}) {
     patchWithUrl.pending_action = null;
     await setState(env, patchWithUrl);
     return getState(env);
+  }
 
   // ------------------------------------------------------------------ STOPPED
   if (!cs || isCsStopped(csState)) {
     return finalizeStopped(env, patch);
   }
 
-  // Ainda ligado: se o agente está parando o Minecraft (via phone home), aguarda heartbeat confirmar
-  if (st.pending_action === 'stop' && now - (st.stop_requested_at || 0) < 55) {
-    const fresh = await getState(env);
-    // Se o heartbeat recente já mostrou server_state stopped, avança para stop_codespace
-    if (fresh.server_state === 'stopped' || fresh.state === 'stopping') {
-      patch.pending_action = 'stop_codespace';
-      patch.server_state = 'stopped';
-      patch.players = 0;
-    } else {
-      // Ainda esperando o agente parar o servidor
-      await setState(env, {
-        ...patch,
-        state: 'stopping',
-        server_state: fresh.server_state || 'stopping',
-        pending_action: 'stop',
-      });
-      return getState(env);
+  // Ainda ligado: espera o agente desligar o Minecraft (via phone-home), até 55s.
+  const fresh = await getState(env);
+  const stopAge = now - (fresh.stop_requested_at || fresh.desired_changed_at || now);
+  const serverStillUp = ['running', 'starting'].includes(fresh.server_state || '');
+  if (stopAge < 55 && (serverStillUp || fresh.pending_action === 'stop')) {
+    const waitPatch = {
+      ...patch,
+      state: 'stopping',
+      server_state: fresh.server_state || 'stopping',
+    };
+    // Garante que o comando stop chegue ao agente (reenvia com novo id se perdido).
+    if (serverStillUp && fresh.pending_action !== 'stop') {
+      waitPatch.pending_action = 'stop';
+      waitPatch.pending_payload = makeCmdPayload('stop');
+    } else if (!serverStillUp && fresh.server_state !== 'stopped') {
+      waitPatch.server_state = 'stopping';
     }
+    await setState(env, waitPatch);
+    return getState(env);
   }
 
-  const stopPatch = { ...patch, state: 'stopping', pending_action: 'stop_codespace', players: 0 };
+  const stopPatch = { ...patch, state: 'stopping', pending_action: 'stop_codespace', pending_payload: null, players: 0 };
   if (csState !== 'Shutdown' && csState !== 'Stopped') {
     try {
       await stopCodespace(env, cs.name);
@@ -464,5 +505,4 @@ export async function reconcile(env, opts = {}) {
   }
   await setState(env, stopPatch);
   return getState(env);
-}
 }

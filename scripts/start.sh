@@ -14,6 +14,9 @@ export WORKER_URL="${WORKER_URL:-https://mc-panel.painel-minecraft.workers.dev}"
 # Segredo compartilhado Worker ↔ Agente (deve bater com o secret do wrangler)
 export AGENT_SECRET="${AGENT_SECRET:-trm1ki3vz0a8y9w6fsp74xluodbjh25encqg}"
 
+# Segredo do agente playit.gg (túneis Java/Bedrock/Voz)
+export PLAYIT_SECRET="${PLAYIT_SECRET:-e673373407c971ecc6e9f362521b4211569d09723e8d4ffc40f1872b954db4d4}"
+
 # O túnel do agente (porta 8765) não é mais necessário: o agente chama o Worker via heartbeat.
 echo "[start] Agente usará phone-home via WORKER_URL=$WORKER_URL."
 

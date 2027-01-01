@@ -24,6 +24,7 @@ import {
   HttpError,
   envInt,
   json,
+  makeCmdPayload,
   nowSec,
   readBytes,
   readJson,
@@ -144,6 +145,7 @@ async function apiRoute(request, env, ctx, url) {
           desired: 'running',
           state: 'starting_codespace',
           pending_action: 'start',
+          pending_payload: makeCmdPayload('start'),
           stop_reason: null,
           last_error: null,
           stop_requested_at: null,
@@ -167,7 +169,7 @@ async function apiRoute(request, env, ctx, url) {
           desired: 'stopped',
           state: 'stopping',
           pending_action: 'stop',
-          pending_payload: null,
+          pending_payload: makeCmdPayload('stop'),
           stop_requested_at: now,
           stop_reason: 'manual',
           desired_changed_at: now,
@@ -188,7 +190,7 @@ async function apiRoute(request, env, ctx, url) {
           state: 'booting',
           server_state: 'starting',
           pending_action: 'restart',
-          pending_payload: null,
+          pending_payload: makeCmdPayload('restart'),
           stop_reason: null,
           last_error: null,
           players: 0,
@@ -238,6 +240,7 @@ async function apiRoute(request, env, ctx, url) {
           desired: 'stopped',
           state: 'stopping',
           pending_action: 'stop',
+          pending_payload: makeCmdPayload('stop'),
           stop_requested_at: nowSec(),
           stop_reason: 'console',
           desired_changed_at: nowSec(),
@@ -468,15 +471,27 @@ async function internalRoute(request, env, ctx, url) {
 
     if (route === '/internal/heartbeat') {
       const st = await handleHeartbeat(env, body);
-      // Retorna comando pendente para o agente executar (phone home pattern)
+      // Retorna comando pendente para o agente executar (phone home pattern).
+      // O comando fica pendente até o agente confirmar via last_cmd_id (ack),
+      // garantindo reenvio caso um heartbeat se perca. O agente deduplica por cmd_id.
       const cmdResp = { ok: true };
-      if (st.pending_action) {
+      if (st.pending_action && st.pending_action !== 'stop_codespace') {
+        let pp = {};
+        try {
+          pp = st.pending_payload ? JSON.parse(st.pending_payload) : {};
+        } catch {
+          pp = {};
+        }
+        if (pp.action !== st.pending_action || !pp.cmd_id) {
+          pp = JSON.parse(makeCmdPayload(st.pending_action));
+          await setState(env, { pending_payload: JSON.stringify(pp) });
+        }
         cmdResp.command = st.pending_action;
-        cmdResp.payload = st.pending_payload ? JSON.parse(st.pending_payload) : {};
-        // Limpa o comando após enviar (o agente vai confirmar via próximo heartbeat)
-        await setState(env, { pending_action: null, pending_payload: null });
+        cmdResp.cmd_id = pp.cmd_id;
+        const { cmd_id: _id, action: _action, ...restPayload } = pp;
+        cmdResp.payload = restPayload;
       }
-      if (st.pending_action === 'stop_codespace' || st.pending_action === 'restart') {
+      if (st.pending_action === 'stop_codespace') {
         ctx.waitUntil(reconcile(env, { force: true }).catch(() => {}));
       }
       return json(cmdResp);
