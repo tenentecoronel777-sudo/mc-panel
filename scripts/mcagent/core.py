@@ -202,7 +202,8 @@ class RconError(Exception):
 
 def _rcon_pack(req_id: int, ptype: int, payload: str) -> bytes:
     data = payload.encode("utf-8")
-    return struct.pack("<ii", len(data) + 10, req_id) + struct.pack("<ii", ptype) + data + b"\x00\x00"
+    # Pacote RCON: tamanho (4) + request id (4) + tipo (4) + corpo + dois NUL.
+    return struct.pack("<ii", len(data) + 10, req_id) + struct.pack("<i", ptype) + data + b"\x00\x00"
 
 
 def _recv_exact(sock: socket.socket, n: int) -> bytes:
@@ -637,7 +638,7 @@ def agent_status() -> dict:
         "server_state": st.get("server_state", "stopped"),
         "players": players,
         "players_count": len(players),
-        "max_players": st.get("max_players") or 20,
+        "max_players": st.get("max_players") or 50,
         "tps": st.get("tps"),
         "mspt": st.get("mspt"),
         "uptime_seconds": uptime,
