@@ -549,7 +549,7 @@ def ensure_server_properties() -> None:
     if "max-players" not in current or current.get("max-players") == "20":
         forced["max-players"] = "50"
     # Anarquico: sem protecao de spawn (pode construir/quebrar no spawn).
-    if "spawn-protection" not in current:
+    if "spawn-protection" not in current or current.get("spawn-protection") == "16":
         forced["spawn-protection"] = "0"
     defaults = {k: v for k, v in initial.items() if k not in forced}
     set_properties(path, forced, add_missing=defaults)
