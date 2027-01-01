@@ -4,7 +4,7 @@
   "fabric_installer": "2.0.1",
   "generated_at": "2026-12-31T14:46:34Z",
   "source": "Modrinth API (versões compatíveis com Fabric + Minecraft 26.4.1)",
-  "notes": "Lista fixa e verificada por SHA-512. Bibliotecas obrigatórias entram como role=library e protected=true. neruina, configurable e console-spam-fix-reborn foram testados e removidos por quebrarem o registro de comandos no 26.4.1.",
+  "notes": "Lista fixa e verificada por SHA-512. Bibliotecas obrigatórias entram como role=library e protected=true. neruina, configurable e console-spam-fix-reborn foram testados e removidos por quebrarem o registro de comandos no 26.4.1. LuckPerms adicionado para permissoes/admin.",
   "launcher": {
     "filename": "fabric-server-launch.jar",
     "url": "https://meta.fabricmc.net/v2/versions/loader/26.4.1/0.20.1/2.0.1/server/jar",
@@ -669,6 +669,20 @@
       "url": "https://cdn.modrinth.com/data/WKwQAwke/versions/rqb3oRVK/libjf-26.4.3.jar",
       "sha512": "76d02564589d1b83f97c8c1776305701b0beec396f79ce79496dc404fa701d3414a9505ac63350b06277a8d4bc5c58c13da40b5b7409bdc0b0220666268e7af7",
       "size": 1655778
+    },
+    {
+      "slug": "luckperms",
+      "name": "LuckPerms",
+      "role": "admin",
+      "required": true,
+      "protected": true,
+      "version": "v5.5.98-fabric",
+      "version_id": "gErlpuEF",
+      "channel": "release",
+      "filename": "LuckPerms-Fabric-5.5.98.jar",
+      "url": "https://cdn.modrinth.com/data/Vebnzrzj/versions/gErlpuEF/LuckPerms-Fabric-5.5.98.jar",
+      "sha512": "9eb2128ae3fc8ec4224f978b49925744c938fa3570c81e9df11edd3f0e1b61eed740f1971f9b9bd898ed0db88e63a251c690d48935d68459e3a75f70f28a62e7",
+      "size": 1637643
     }
   ]
 }
