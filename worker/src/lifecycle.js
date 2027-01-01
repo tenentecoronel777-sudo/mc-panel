@@ -291,8 +291,10 @@ export async function reconcile(env, opts = {}) {
   // ------------------------------------------------------------------ RUNNING
   if (st.desired === 'running') {
     // Porta 8765 precisa ser pública para o Worker acessar o agente via HTTPS.
-    // O GitHub volta a porta para privada após parar/retomar o Codespace.
-    if (cs && csState === 'Available' && !st.port_public_at) {
+    // O GitHub volta a porta para privada após parar/retomar o Codespace; reaplica
+    // a cada 60s enquanto o servidor está ligado para cobrir a hora em que o
+    // agente termina de subir (antes disso a porta ainda pode não existir).
+    if (cs && csState === 'Available' && (!st.port_public_at || now - st.port_public_at >= 60)) {
       const port = Number(env.AGENT_PORT || 8765) || 8765;
       if (await ensureAgentPortPublic(env, cs.name, port)) patch.port_public_at = now;
     }

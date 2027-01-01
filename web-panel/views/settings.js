@@ -43,7 +43,7 @@ const DEFAULTS = {
   motd: 'Servidor Minecraft',
   difficulty: 'normal',
   gamemode: 'survival',
-  'max-players': '20',
+  'max-players': '50',
   pvp: 'true',
   hardcore: 'false',
   'white-list': 'false',

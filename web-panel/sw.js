@@ -1,7 +1,7 @@
 // Service Worker do painel (PWA). Guarda o app shell e os módulos para abrir offline.
 // NUNCA guarda /api/* nem /internal/* (dados ao vivo, autenticados e sensíveis).
 
-const CACHE = 'mcpanel-shell-v1';
+const CACHE = 'mcpanel-shell-v2';
 const SHELL = [
   '/',
   '/index.html',
@@ -15,6 +15,7 @@ const SHELL = [
   '/views/mods.js',
   '/views/files.js',
   '/views/backups.js',
+  '/views/history.js',
   '/views/settings.js',
   '/views/account.js',
 ];

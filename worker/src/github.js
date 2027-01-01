@@ -112,17 +112,11 @@ export async function ensureAgentPortPublic(env, codespaceName, port = 8765) {
       'User-Agent': 'mc-panel-worker',
       Accept: 'application/json',
     };
-    const cur = await fetch(base, { headers });
-    if (cur.ok) {
-      const data = await cur.json().catch(() => null);
-      const entries = (data && data.accessControl && data.accessControl.entries) || [];
-      if (entries.some((e) => e && e.type === 'Anonymous')) return true;
-      // Entrada existente está privada: recria como anônima (mesmo fluxo do gh CLI).
-      const del = await fetch(base, { method: 'DELETE', headers });
-      if (!del.ok && del.status !== 404) return false;
-    } else if (cur.status !== 404) {
-      return false;
-    }
+    // Recria a entrada da porta como anônima (mesmo fluxo do gh CLI).
+    // Não confia no accessControl existente: após parar/retomar o Codespace ele
+    // pode continuar marcando "Anonymous" mas o proxy exige autenticação.
+    const del = await fetch(base, { method: 'DELETE', headers });
+    if (!del.ok && del.status !== 404) return false;
     const body = {
       portNumber: Number(port),
       labels: ['UserForwardedPort'],
