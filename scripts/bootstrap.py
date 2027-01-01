@@ -667,7 +667,9 @@ def apply_configs() -> None:
     geyser = CONFIG_DIR / "Geyser-Fabric" / "config.yml"
     for path, value in (
         (("bedrock", "port"), os.environ.get("BEDROCK_PORT", "19132")),
-        (("bedrock", "transport"), os.environ.get("GEYSER_TRANSPORT", "nethernet")),
+        # "both" aceita RakNet (UDP, usado por celular/console no "Adicionar servidor") e NetherNet.
+        # "nethernet" sozinho quebra conexao Bedrock via playit/UDP (clientes RakNet nao conectam).
+        (("bedrock", "transport"), os.environ.get("GEYSER_TRANSPORT", "both")),
         (("bedrock", "clone-remote-port"), "false"),
         (("java", "auth-type"), "floodgate"),
     ):
