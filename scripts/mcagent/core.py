@@ -831,15 +831,23 @@ def ensure_port_public() -> None:
     env = dict(os.environ)
     if not env.get("GH_TOKEN") and env.get("GITHUB_TOKEN"):
         env["GH_TOKEN"] = env["GITHUB_TOKEN"]
-    cmd = [gh, "codespace", "ports", "visibility", "-c", CODESPACE_NAME, f"{AGENT_PORT}:public"]
+    # Primeiro encaminha a porta, depois torna pública
+    forward_cmd = [gh, "codespace", "ports", "forward", f"{AGENT_PORT}:{AGENT_PORT}", "--codespace", CODESPACE_NAME]
+    visibility_cmd = [gh, "codespace", "ports", "visibility", f"{AGENT_PORT}:public", "--codespace", CODESPACE_NAME]
     last = ""
     for attempt in range(1, 16):
         try:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=60, env=env)
-            if r.returncode == 0:
-                log(f"porta {AGENT_PORT} marcada como pública")
-                return
-            last = ((r.stderr or "") + (r.stdout or "")).strip()[-300:]
+            # Encaminha
+            r = subprocess.run(forward_cmd, capture_output=True, text=True, timeout=60, env=env)
+            if r.returncode != 0:
+                last = f"forward falhou: {((r.stderr or '') + (r.stdout or '')).strip()[-200:]}"
+            else:
+                # Torna pública
+                r = subprocess.run(visibility_cmd, capture_output=True, text=True, timeout=60, env=env)
+                if r.returncode == 0:
+                    log(f"porta {AGENT_PORT} marcada como pública")
+                    return
+                last = f"visibility falhou: {((r.stderr or '') + (r.stdout or '')).strip()[-200:]}"
         except Exception as exc:  # noqa: BLE001
             last = str(exc)
         time.sleep(min(20.0, 2.0 + attempt * 2.0))

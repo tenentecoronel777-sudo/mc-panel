@@ -13,12 +13,12 @@ export PATH="$HOME/.local/bin:$PATH"
 if command -v gh >/dev/null 2>&1; then
   PORT="${AGENT_PORT:-8765}"
   echo "[start] Encaminhando porta ${PORT}..."
-  if ! gh codespace ports forward -c "$CODESPACE_NAME" "${PORT}:${PORT}" 2>>logs/agent.out; then
+  if ! gh codespace ports forward "${PORT}:${PORT}" --codespace "$CODESPACE_NAME" 2>>logs/agent.out; then
     echo "[start] aviso: não foi possível encaminhar a porta via gh CLI." >&2
   fi
   sleep 3
   echo "[start] Tornando porta ${PORT} pública..."
-  if ! gh codespace ports visibility -c "$CODESPACE_NAME" "${PORT}:public" 2>>logs/agent.out; then
+  if ! gh codespace ports visibility "${PORT}:public" --codespace "$CODESPACE_NAME" 2>>logs/agent.out; then
     echo "[start] aviso: não foi possível tornar a porta pública via gh CLI." >&2
   fi
 fi
