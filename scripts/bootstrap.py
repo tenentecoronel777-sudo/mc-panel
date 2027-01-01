@@ -522,6 +522,7 @@ def ensure_server_properties() -> None:
         "pause-when-empty-seconds": "0",
         "white-list": "false",
         "enable-status": "true",
+        "spawn-protection": "0",
     }
     if not path.exists():
         text = "\n".join(f"{k}={v}" for k, v in initial.items()) + "\n"
@@ -547,6 +548,9 @@ def ensure_server_properties() -> None:
         pass
     if "max-players" not in current or current.get("max-players") == "20":
         forced["max-players"] = "50"
+    # Anarquico: sem protecao de spawn (pode construir/quebrar no spawn).
+    if "spawn-protection" not in current:
+        forced["spawn-protection"] = "0"
     defaults = {k: v for k, v in initial.items() if k not in forced}
     set_properties(path, forced, add_missing=defaults)
 
@@ -657,7 +661,7 @@ def seed_boot() -> None:
 
 
 def apply_configs() -> None:
-    """Ajusta configs dos mods para o modo online + Floodgate + EasyAuth."""
+    """Ajusta configs dos mods para o modo online + Floodgate + EasyAuth + anti-cheat."""
     changed: list[str] = []
 
     geyser = CONFIG_DIR / "Geyser-Fabric" / "config.yml"
@@ -671,7 +675,7 @@ def apply_configs() -> None:
             if set_yaml_scalar(geyser, path, value):
                 changed.append("Geyser:" + ".".join(path))
         except Exception as exc:  # noqa: BLE001
-            log(f"AVISO: não foi possível ajustar Geyser {path}: {exc}")
+            log(f"AVISO: nao foi possivel ajustar Geyser {path}: {exc}")
 
     ea_main = CONFIG_DIR / "EasyAuth" / "main.conf"
     for key, value in (
@@ -683,35 +687,38 @@ def apply_configs() -> None:
             if set_conf_scalar(ea_main, key, value):
                 changed.append("EasyAuth:" + key)
         except Exception as exc:  # noqa: BLE001
-            log(f"AVISO: não foi possível ajustar EasyAuth {key}: {exc}")
+            log(f"AVISO: nao foi possivel ajustar EasyAuth {key}: {exc}")
 
     ea_ext = CONFIG_DIR / "EasyAuth" / "extended.conf"
     try:
         if set_conf_scalar(ea_ext, "min-password-length", "6"):
             changed.append("EasyAuth:min-password-length")
     except Exception as exc:  # noqa: BLE001
-        log(f"AVISO: não foi possível ajustar EasyAuth extended: {exc}")
+        log(f"AVISO: nao foi possivel ajustar EasyAuth extended: {exc}")
 
     floodgate = CONFIG_DIR / "floodgate" / "config.yml"
     try:
         if set_yaml_scalar(floodgate, ("username-prefix",), '"."'):
             changed.append("Floodgate:username-prefix")
     except Exception as exc:  # noqa: BLE001
-        log(f"AVISO: não foi possível ajustar Floodgate: {exc}")
+        log(f"AVISO: nao foi possivel ajustar Floodgate: {exc}")
 
-    # ServerCore: ativa o ajuste dinâmico (reduz distancia de visão/simulação e mobcap sob lag).
+    # ServerCore: ativa o ajuste dinamico (reduz distancia de visao/simulacao e mobcap sob lag).
+    # Perfil para ~50 jogadores: prioriza estabilidade (menos lag) sem alterar gameplay.
     servercore = CONFIG_DIR / "servercore" / "config.yml"
     for ypath, value in (
         (("dynamic", "enabled"), "true"),
         (("dynamic", "target-mspt"), "40"),
+        (("features", "lobotomize-villagers", "enabled"), "true"),
+        (("features", "lobotomize-villagers", "tick-interval"), "20"),
     ):
         try:
             if set_yaml_scalar(servercore, ypath, value):
                 changed.append("ServerCore:" + ".".join(ypath))
         except Exception as exc:  # noqa: BLE001
-            log(f"AVISO: não foi possível ajustar ServerCore: {exc}")
+            log(f"AVISO: nao foi possivel ajustar ServerCore: {exc}")
 
-    # FastStats (métricas anônimas): desligado por padrão.
+    # FastStats (metricas anonimas): desligado por padrao.
     faststats = CONFIG_DIR / "faststats" / "config.properties"
     for key, value in (
         ("enabled", "false"),
@@ -723,9 +730,9 @@ def apply_configs() -> None:
             if set_conf_scalar(faststats, key, value):
                 changed.append("FastStats:" + key)
         except Exception as exc:  # noqa: BLE001
-            log(f"AVISO: não foi possível ajustar FastStats: {exc}")
+            log(f"AVISO: nao foi possivel ajustar FastStats: {exc}")
 
-    # Simple Voice Chat: porta UDP local + host público do túnel playit.gg.
+    # Simple Voice Chat: porta UDP local + host publico do tunel playit.gg.
     # Sem voice_host os clientes tentariam conectar no host do Minecraft na porta 24454.
     vc_server = CONFIG_DIR / "voicechat" / "voicechat-server.properties"
     voice_host = os.environ.get("VOICE_HOST", DEFAULT_VOICE_HOST).strip()
@@ -736,12 +743,202 @@ def apply_configs() -> None:
         ):
             changed.append("VoiceChat:" + key)
     except Exception as exc:  # noqa: BLE001
-        log(f"AVISO: não foi possível ajustar Simple Voice Chat: {exc}")
+        log(f"AVISO: nao foi possivel ajustar Simple Voice Chat: {exc}")
+
+    # ------------------------------------------------------------------
+    # Anti-cheat / protecao (estilo anarquico, sem hack/exploit)
+    # Objetivo: bloquear hacks, xray, dupes/exploits e grief tecnico por bug;
+    # NAO bloquear gameplay legitimo (PvP normal, TNT, grief manual, clientes vanilla/modded).
+    # ------------------------------------------------------------------
+
+    # Sentry: corrige config.yml corrompido (em alguns boots foi sobrescrito com conteudo do Floodgate).
+    sentry_cfg = CONFIG_DIR / "sentry" / "config.yml"
+    try:
+        if sentry_cfg.exists():
+            txt = sentry_cfg.read_text(encoding="utf-8", errors="replace")
+            # Detecta o conteudo do Floodgate (sintoma: tem 'key-file-name' e 'username-prefix' sem 'lockdown').
+            if "key-file-name" in txt and "lockdown:" not in txt:
+                sentry_cfg.unlink(missing_ok=True)
+                changed.append("Sentry:config.yml(reset-corrompido)")
+        if not sentry_cfg.exists():
+            atomic_write_text(
+                sentry_cfg,
+                "# Sentry config (gerado pelo bootstrap)\n"
+                "debug: false\n"
+                "lockdown:\n"
+                "  enabled: false\n"
+                '  reason: "Servidor em lockdown, aguarde."\n'
+                "prime:\n"
+                "  enabled: true\n"
+                "  prime-colors: true\n"
+                '  license-key: ""\n'
+                "  alternate-endpoint: false\n",
+            )
+            changed.append("Sentry:config.yml(default)")
+    except Exception as exc:  # noqa: BLE001
+        log(f"AVISO: nao foi possivel ajustar Sentry config.yml: {exc}")
+
+    # Sentry anti-bot: ligado (protege contra bot raid) sem travar entrada normal.
+    # Limites um pouco mais folgados para nao bloquear pico legitimo de entrada (50 jogadores).
+    antibot = CONFIG_DIR / "sentry" / "modules" / "anti-bot.yml"
+    try:
+        for ypath, value in (
+            (("module-enabled",), "true"),
+            (("limits", "max-second", "same-ip"), "2"),
+            (("limits", "max-second", "other-ip"), "8"),
+            (("risk-modes", "low-risk", "connections"), "4"),
+            (("risk-modes", "medium-risk", "connections"), "8"),
+            (("risk-modes", "high-risk", "connections"), "14"),
+            (("risk-modes", "under-attack", "connections"), "24"),
+        ):
+            if set_yaml_scalar(antibot, ypath, value):
+                changed.append("SentryAntiBot:" + ".".join(ypath))
+    except Exception as exc:  # noqa: BLE001
+        log(f"AVISO: nao foi possivel ajustar Sentry anti-bot: {exc}")
+
+    # Sentry hack-blocker: detecta/expulsa clientes de hack conhecidos (xray/freecam/autoclicker/wurst/meteor etc).
+    # Requer Sentry Prime para funcionar plenamente; manter ligado nao prejudica.
+    hack = CONFIG_DIR / "sentry" / "modules" / "hack-blocker.yml"
+    try:
+        for ypath, value in (
+            (("module-enabled",), "true"),
+            (("permission-bypass",), "true"),
+            (("when",), '"JOIN"'),
+            (("check-world-change",), "false"),
+        ):
+            if set_yaml_scalar(hack, ypath, value):
+                changed.append("SentryHack:" + ".".join(ypath))
+    except Exception as exc:  # noqa: BLE001
+        log(f"AVISO: nao foi possivel ajustar Sentry hack-blocker: {exc}")
+
+    # Sentry client-blocker: DESLIGADO (servidor e modded/Fabric; bloquear Forge/Fabric/Lunar/Badlion quebraria jogadores legitimos).
+    client_blocker = CONFIG_DIR / "sentry" / "modules" / "client-blocker.yml"
+    try:
+        if set_yaml_scalar(client_blocker, ("module-enabled",), "false"):
+            changed.append("SentryClientBlocker:module-enabled")
+    except Exception as exc:  # noqa: BLE001
+        log(f"AVISO: nao foi possivel ajustar Sentry client-blocker: {exc}")
+
+    # Sentry anti-vpn: DESLIGADO (anarquico; VPN e comum/legitimo).
+    antivpn = CONFIG_DIR / "sentry" / "modules" / "anti-vpn.yml"
+    try:
+        if set_yaml_scalar(antivpn, ("module-enabled",), "false"):
+            changed.append("SentryAntiVpn:module-enabled")
+    except Exception as exc:  # noqa: BLE001
+        log(f"AVISO: nao foi possivel ajustar Sentry anti-vpn: {exc}")
+
+    # Sentry item-control: ligado para sanitizar itens impossiveis/exploit (pocoes/encantos/atributos bugados).
+    # Nao remove item por padrao (apenas saneia) para nao punir gameplay legitimo.
+    itemctl = CONFIG_DIR / "sentry" / "modules" / "item-control.yml"
+    try:
+        for ypath, value in (
+            (("module-enabled",), "true"),
+            (("observe-only",), "false"),
+        ):
+            if set_yaml_scalar(itemctl, ypath, value):
+                changed.append("SentryItemControl:" + ".".join(ypath))
+    except Exception as exc:  # noqa: BLE001
+        log(f"AVISO: nao foi possivel ajustar Sentry item-control: {exc}")
+
+    # Sentry security-patches: ligado (mitigacoes basicas).
+    secpatch = CONFIG_DIR / "sentry" / "modules" / "security-patches.yml"
+    try:
+        if set_yaml_scalar(secpatch, ("module-enabled",), "true"):
+            changed.append("SentrySecurityPatches:module-enabled")
+    except Exception as exc:  # noqa: BLE001
+        log(f"AVISO: nao foi possivel ajustar Sentry security-patches: {exc}")
+
+    # Sentry OP protection: desligado (dono gerencia manualmente; nao queremos travar operador legitimo).
+    opprot = CONFIG_DIR / "sentry" / "modules" / "op-protection.yml"
+    try:
+        if set_yaml_scalar(opprot, ("module-enabled",), "false"):
+            changed.append("SentryOpProtection:module-enabled")
+    except Exception as exc:  # noqa: BLE001
+        log(f"AVISO: nao foi possivel ajustar Sentry op-protection: {exc}")
+
+    # Sentry fog-of-war: ligado por padrao (anti player-ESP/wallhack). Requer Prime; seguro manter.
+    fog = CONFIG_DIR / "sentry" / "modules" / "fog-of-war.yml"
+    try:
+        if set_yaml_scalar(fog, ("module-enabled",), "true"):
+            changed.append("SentryFogOfWar:module-enabled")
+    except Exception as exc:  # noqa: BLE001
+        log(f"AVISO: nao foi possivel ajustar Sentry fog-of-war: {exc}")
+
+    # PandaAntiExploit: mitiga exploits de rede/combat/bloco (sem afetar PvP/construcao normal).
+    panda_exploit = CONFIG_DIR / "PandaAntiExploit.json"
+    try:
+        if panda_exploit.exists():
+            p = json.loads(panda_exploit.read_text(encoding="utf-8"))
+            # Mantem protecoes seguras; nao mexe em placement distance/angle (pode atrapalhar construcao legitima).
+            p.setdefault("packet", {})["preventBlockBreakExploits"] = True
+            p["packet"]["patchSoundExploits"] = True
+            p["packet"]["removeTeleportData"] = True
+            p["packet"]["removeHealthTags"] = True
+            p["packet"]["removeHealthTagsFromMobs"] = True
+            p["packet"]["checkBookNBTSize"] = True
+            p.setdefault("combat", {})["preventWallHit"] = True
+            p["combat"]["checkHitDistance"] = True
+            p["combat"]["checkHitAngle"] = True
+            p["combat"]["fixAttributeSwap"] = True
+            # Lenience um pouco mais tolerante para lag/crossplay.
+            if float(p["combat"].get("reachLeniency", 1.0)) < 1.0:
+                p["combat"]["reachLeniency"] = 1.0
+            if float(p["combat"].get("maxHitAngle", 70.0)) < 70.0:
+                p["combat"]["maxHitAngle"] = 70.0
+            p.setdefault("blockPlacement", {})["preventAirPlacement"] = True
+            p["blockPlacement"]["preventLongRangeBlockBreaking"] = True
+            p["blockPlacement"]["preventLongRangeBlockUsage"] = True
+            _write_json(panda_exploit, p)
+            changed.append("PandaAntiExploit:hardening")
+    except Exception as exc:  # noqa: BLE001
+        log(f"AVISO: nao foi possivel ajustar PandaAntiExploit: {exc}")
+
+    # PandaAntiDupe/PandaAntiLag (config combinado): limitar exploits de lag/dupe sem quebrar farms normais.
+    panda_lag = CONFIG_DIR / "PandaAntiLag.json"
+    try:
+        if panda_lag.exists():
+            p = json.loads(panda_lag.read_text(encoding="utf-8"))
+            # Mantem limites razoaveis para 50 jogadores; evita abuso extremo sem matar farms comuns.
+            p["projectileMax"] = max(100, int(p.get("projectileMax", 150)))
+            p["maxEnderPearlsPerPlayer"] = min(int(p.get("maxEnderPearlsPerPlayer", 20)), 64)
+            p["maxPortalLoadsPerPlayer"] = min(int(p.get("maxPortalLoadsPerPlayer", 10)), 20)
+            p["waitForChunksBeforePlayerTick"] = True
+            p["waitForChunksBeforePlayerMove"] = True
+            _write_json(panda_lag, p)
+            changed.append("PandaAntiLag:limits")
+    except Exception as exc:  # noqa: BLE001
+        log(f"AVISO: nao foi possivel ajustar PandaAntiLag: {exc}")
+
+    # Anti-ESP: anti-xray subterraneo (esconde minerios/blocos valiosos fora da visao).
+    # Mantem equilibrio para nao sobrecarregar CPU.
+    antiesp = CONFIG_DIR / "Anti Esp" / "Main.toml"
+    try:
+        if antiesp.exists():
+            t = antiesp.read_text(encoding="utf-8", errors="replace")
+            repl = {
+                "hide_ores": "true",
+                "hide_ancient_debris": "true",
+                "hide_block_entities": "true",
+                "hide_underground": "true",
+                "hide_unseen_caves": "true",
+                "show_exposed_ores": "true",
+                "strict_block_visibility": "true",
+                "hide_entities": "true",
+                "hide_other_projectiles": "false",
+            }
+            for k, v in repl.items():
+                t2 = re.sub(rf"(?m)^({re.escape(k)}\s*=\s*).*$", rf"\1{v}", t)
+                if t2 != t:
+                    changed.append(f"AntiESP:{k}")
+                    t = t2
+            atomic_write_text(antiesp, t)
+    except Exception as exc:  # noqa: BLE001
+        log(f"AVISO: nao foi possivel ajustar Anti-ESP: {exc}")
 
     if changed:
         log("configs ajustados: " + ", ".join(changed))
     else:
-        log("configs já estavam ajustados")
+        log("configs ja estavam ajustados")
 
 
 # --------------------------------------------------------------------------- #
