@@ -110,7 +110,6 @@ def main() -> int:
 
     core.spawn(core.monitor_loop)
     core.spawn(core.heartbeat_loop)
-    core.spawn(core.ensure_port_public)
     core.spawn(_autostart)
     core.spawn(core.safe_call, core.PLAYIT.start)
 

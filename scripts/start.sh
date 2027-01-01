@@ -8,20 +8,10 @@ cd "$ROOT"
 mkdir -p logs run
 export PATH="$HOME/.local/bin:$PATH"
 
-# Torna a porta do agente (8765) pública no Codespace para o Worker conseguir conectar.
-# O gh CLI já vem autenticado no Codespace (via GITHUB_TOKEN).
-if command -v gh >/dev/null 2>&1; then
-  PORT="${AGENT_PORT:-8765}"
-  echo "[start] Encaminhando porta ${PORT}..."
-  if ! gh codespace ports forward "${PORT}:${PORT}" --codespace "$CODESPACE_NAME" 2>>logs/agent.out; then
-    echo "[start] aviso: não foi possível encaminhar a porta via gh CLI." >&2
-  fi
-  sleep 3
-  echo "[start] Tornando porta ${PORT} pública..."
-  if ! gh codespace ports visibility "${PORT}:public" --codespace "$CODESPACE_NAME" 2>>logs/agent.out; then
-    echo "[start] aviso: não foi possível tornar a porta pública via gh CLI." >&2
-  fi
-fi
+# O túnel do agente (porta 8765) agora é gerenciado pelo playit.gg (4º túnel).
+# O Worker conecta via AGENT_URL (ex.: https://sincerely-agent.tun.ply.gg:XXXXX).
+# Não precisamos mais do gh CLI para port forwarding.
+echo "[start] Agente usará túnel playit.gg (configure AGENT_URL no Worker)."
 
 # Mantém o Codespace na última versão publicada no GitHub.
 # O painel (Worker) é publicado à parte; este checkout precisa acompanhar o repositório,
