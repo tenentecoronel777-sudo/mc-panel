@@ -2,7 +2,7 @@
 
 const END_REASON_LABELS = {
   idle: 'Sem jogadores por 5 min',
-  join_window: 'Ninguém entrou em 5 min',
+  join_window: 'Ninguém entrou em 15 min',
   manual: 'Parado pelo painel',
   console: 'Comando stop no console',
   crash: 'Encerrou inesperadamente',

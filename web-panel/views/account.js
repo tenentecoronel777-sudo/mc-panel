@@ -32,7 +32,7 @@ const ACTION_LABELS = {
 
 const END_LABELS = {
   idle: 'Sem jogadores por 5 min',
-  join_window: 'Ninguém entrou em 5 min',
+  join_window: 'Ninguém entrou em 15 min',
   manual: 'Parado pelo painel',
   console: 'Comando stop',
   crash: 'Encerrou inesperadamente',

@@ -1,5 +1,5 @@
 // Ciclo de vida: reconcilia o estado desejado (painel) com o Codespace + agente,
-// controla timers (ocioso 5 min, sessão máx. 4h, janela de entrada 5 min) e histórico.
+// controla timers (ocioso 5 min, sessão máx. 4h, janela de entrada 15 min) e histórico.
 import { getAppSettings, getState, setAppSetting, setState } from './db.js';
 import { agentJson, deriveAgentUrl, tryAgentStatus } from './agent.js';
 import {
@@ -20,7 +20,7 @@ export function limits(env) {
   return {
     idle_seconds: envInt(env.IDLE_SECONDS, 300),
     max_session_seconds: envInt(env.MAX_SESSION_SECONDS, 14400),
-    join_window_seconds: envInt(env.JOIN_WINDOW_SECONDS, 300),
+    join_window_seconds: envInt(env.JOIN_WINDOW_SECONDS, 900),
   };
 }
 
@@ -108,7 +108,7 @@ export async function applyAgentEvent(env, st, ev, now = nowSec()) {
         patch.stop_reason = 'manual';
       }
     } else if (reason === 'max_session') {
-      // 4h atingido: encerra a sessão e inicia outra (nova janela de 5 min para alguém entrar).
+      // 4h atingido: encerra a sessão e inicia outra (nova janela de 15 min para alguém entrar).
       patch.pending_action = 'restart';
       patch.pending_payload = makeCmdPayload('restart');
       patch.state = 'booting';

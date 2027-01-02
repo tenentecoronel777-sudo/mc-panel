@@ -42,7 +42,7 @@ AGENT_URL = f"https://{CODESPACE_NAME}-{AGENT_PORT}.{FORWARD_DOMAIN}" if CODESPA
 
 IDLE_SECONDS = int(os.environ.get("IDLE_SECONDS", "300"))
 MAX_SESSION_SECONDS = int(os.environ.get("MAX_SESSION_SECONDS", "14400"))
-JOIN_WINDOW_SECONDS = int(os.environ.get("JOIN_WINDOW_SECONDS", "300"))
+JOIN_WINDOW_SECONDS = int(os.environ.get("JOIN_WINDOW_SECONDS", "900"))
 AUTO_START = os.environ.get("AUTO_START", "1").strip() != "0"
 
 LOG_LOCK = threading.Lock()
@@ -594,7 +594,7 @@ def evaluate_timers() -> None:
     if not expired:
         return
     if session_started is None:
-        log("ninguém entrou dentro da janela de 5 minutos; parando o servidor")
+        log("ninguém entrou dentro da janela de entrada; parando o servidor")
         SERVER.stop("join_window", auto=True)
     else:
         log("servidor ocioso por 5 minutos sem jogadores; parando")

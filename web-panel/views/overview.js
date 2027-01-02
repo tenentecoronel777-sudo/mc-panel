@@ -2,7 +2,7 @@
 
 const STOP_LABELS = {
   idle: 'Sem jogadores por 5 minutos',
-  join_window: 'Ninguém entrou em 5 minutos',
+  join_window: 'Ninguém entrou em 15 minutos',
   manual: 'Parado pelo painel',
   console: 'Comando stop no console',
   crash: 'Encerrou inesperadamente',
@@ -52,7 +52,7 @@ export async function render(root, app) {
             <button class="btn sm ghost" type="button" data-cmd="weather clear">Tempo limpo</button>
             <button class="btn sm ghost" type="button" data-cmd="time set day">Dia</button>
           </div>
-          <div class="alert info small" style="margin-top:12px">Dica: o servidor desliga sozinho após 5 min sem jogadores. Sessões duram no máximo 4h e depois o servidor reinicia com uma nova janela de 5 min para alguém entrar.</div>
+          <div class="alert info small" style="margin-top:12px">Dica: o servidor desliga sozinho após 5 min sem jogadores. Sessões duram no máximo 4h e depois o servidor reinicia com uma nova janela de 15 min para alguém entrar.</div>
         </section>
       </div>
       <div class="grid two">
@@ -169,7 +169,7 @@ export async function render(root, app) {
         stat(
           'Sessão',
           ag.session_started_at ? fmtDuration(Math.max(0, Date.now() / 1000 - ag.session_started_at)) : 'aguardando',
-          ag.session_started_at ? 'desde o primeiro jogador' : 'janela de 5 min para entrar',
+          ag.session_started_at ? 'desde o primeiro jogador' : 'janela de 15 min para entrar',
         ),
       );
       parts.push(stat('Reinícios automáticos', String(st.auto_restarts ?? 0), 'ao atingir 4h de sessão'));
@@ -248,7 +248,7 @@ export async function render(root, app) {
     if (!info.online) {
       body = '<div class="empty"><strong>Servidor desligado</strong>Os jogadores aparecem aqui quando o servidor estiver online.</div>';
     } else if (!names.length) {
-      body = `<div class="empty"><strong>Ninguém conectado agora</strong>${ag && !ag.session_started_at ? 'O servidor desliga sozinho se ninguém entrar nos primeiros 5 minutos.' : 'O servidor desliga 5 minutos depois que o último jogador sai.'}</div>`;
+      body = `<div class="empty"><strong>Ninguém conectado agora</strong>${ag && !ag.session_started_at ? 'O servidor desliga sozinho se ninguém entrar nos primeiros 15 minutos.' : 'O servidor desliga 5 minutos depois que o último jogador sai.'}</div>`;
     } else {
       body = `<div class="row">${names.map((n) => `<span class="player-chip"><span class="avatar">${escapeHtml(String(n).slice(0, 2))}</span>${escapeHtml(n)}</span>`).join('')}</div>`;
     }

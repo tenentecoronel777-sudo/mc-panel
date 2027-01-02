@@ -9,7 +9,7 @@ O `mc-panel` é um painel web completo para administração de servidores Minecr
 - **Java + Bedrock crossplay** (contas oficiais e cracked via Geyser/Floodgate/EasyAuth)
 - **Painel proprietário** com login owner, controle de servidor, console, mods, arquivos, backups
 - **Otimização extrema** com 43 mods configurados (25 de otimização, voz Java+Bedrock, skins)
-- **Modos de operação**: idle 5 min → auto-shutdown, sessão máxima 4h → restart + janela de 5 min
+- **Modos de operação**: idle 5 min → auto-shutdown, sessão máxima 4h → restart + janela de 15 min
 - **Execução em GitHub Codespaces** com agente Python + Node preview server
 
 ## Arquitetura
@@ -63,7 +63,7 @@ GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN = "app.github.dev"
 PANEL_TITLE = "Painel do Servidor"
 IDLE_SECONDS = 300
 MAX_SESSION_SECONDS = 14400
-JOIN_WINDOW_SECONDS = 300
+JOIN_WINDOW_SECONDS = 900
 ```
 
 **Secrets no Worker (via `npx wrangler secret put NOME`):**
@@ -123,7 +123,7 @@ npx wrangler deploy
 - **Console live** com histórico de setas (ArrowUp/ArrowDown)
 - **Chat** para enviar mensagens ao servidor
 - **Tempo até idle** (5 min → auto-shutdown)
-- **Sessão máxima** (4h → restart + janela de 5 min para juntar)
+- **Sessão máxima** (4h → restart + janela de 15 min para juntar)
 
 ### Mods (43 módulos)
 

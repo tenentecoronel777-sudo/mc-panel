@@ -39,7 +39,7 @@ PANEL_TITLE = "Painel do Servidor"
 # Limites de ciclo de vida (devem ser iguais aos usados no agente, se você mudar lá).
 IDLE_SECONDS = "300"
 MAX_SESSION_SECONDS = "14400"
-JOIN_WINDOW_SECONDS = "300"
+JOIN_WINDOW_SECONDS = "900"
 
 # Segredos (NÃO coloque valores aqui). Configure com:
 #   npx wrangler secret put OWNER_USERNAME

@@ -153,12 +153,12 @@ Responsável por:
 Ponto de entrada do Codespace. Sobe:
 - API HTTP do agente (porta 8765)
 - Processo Minecraft (auto-start)
-- Monitor de ciclo de vida (ocioso 5 min / sessão 4h / janela 5 min)
+- Monitor de ciclo de vida (ocioso 5 min / sessão 4h / janela 15 min)
 - Heartbeat + eventos para o Worker
 
 ### worker/src/lifecycle.js
 
-Lógica sensível: máquina de estados do worker, timers (idle 5 min, sessão max 4h, janela 5 min), reconcile.
+Lógica sensível: máquina de estados do worker, timers (idle 5 min, sessão max 4h, janela 15 min), reconcile.
 
 ### worker/src/auth.js
 
