@@ -228,6 +228,63 @@ def set_yaml_scalar(path: Path, yaml_path: tuple[str, ...], value: str) -> bool:
     return found and changed
 
 
+def set_yaml_list(path: Path, yaml_path: tuple[str, ...], values: list[str]) -> bool:
+    """Substitui uma lista YAML simples (bloco "- item" ou "[]") por caminho de chaves."""
+    if not path.exists():
+        return False
+    raw = path.read_text(encoding="utf-8", errors="replace")
+    lines = raw.splitlines()
+    key_re = re.compile(r"^(\s*)([A-Za-z0-9_.\-]+):(\s*(.*))?$")
+    stack: list[tuple[int, str]] = []
+    target = list(yaml_path)
+    out: list[str] = []
+    found = False
+    changed = False
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        m = key_re.match(line)
+        if not m or line.lstrip().startswith("#"):
+            out.append(line)
+            i += 1
+            continue
+        indent = len(m.group(1))
+        key = m.group(2)
+        rest = (m.group(4) or "").strip()
+        while stack and stack[-1][0] >= indent:
+            stack.pop()
+        cur = [k for _, k in stack] + [key]
+        if cur == target:
+            found = True
+            old_block = [line]
+            i += 1
+            # consome itens de lista existentes (linhas mais indentadas comecando com '-')
+            while i < len(lines):
+                nxt = lines[i]
+                nindent = len(nxt) - len(nxt.lstrip(" "))
+                if nxt.strip().startswith("-") and nindent > indent:
+                    old_block.append(nxt)
+                    i += 1
+                else:
+                    break
+            pad = m.group(1)
+            if values:
+                new_block = [f"{pad}{key}:"] + [f"{pad}  - {v}" for v in values]
+            else:
+                new_block = [f"{pad}{key}: []"]
+            if old_block != new_block:
+                changed = True
+            out.extend(new_block)
+            continue
+        out.append(line)
+        if rest == "" or rest.startswith("#"):
+            stack.append((indent, key))
+        i += 1
+    if found and changed:
+        atomic_write_text(path, "\n".join(out) + "\n")
+    return found and changed
+
+
 def set_conf_scalar(path: Path, key: str, value: str) -> bool:
     """Substitui uma chave top-level em arquivos HOCON/.properties (key=value)."""
     if not path.exists():
@@ -669,8 +726,7 @@ def apply_configs() -> None:
     for path, value in (
         (("bedrock", "port"), os.environ.get("BEDROCK_PORT", "19132")),
         # Bedrock 26.60+ (mobile/console) conecta via NetherNet (TCP signaling + UDP WebRTC).
-        # O tunel playit "Minecraft Bedrock (NetherNet)" faz o signaling externo (NXS) e encaminha UDP.
-        # "nethernet" e o modo correto para esse tunel; "both" exige webrtc-port UDP separado (nao exposto no playit).
+        # O tunel playit "Geyser or WaterdogPE" (NetherNet) exige NXS + advertise-addresses.
         (("bedrock", "transport"), geyser_transport),
         (("bedrock", "clone-remote-port"), "false"),
         (("java", "auth-type"), "floodgate"),
@@ -681,24 +737,44 @@ def apply_configs() -> None:
         except Exception as exc:
             log(f"AVISO: nao foi possivel ajustar Geyser {'.'.join(path)}: {exc}")
 
-    # Playit NetherNet: registrar no servico NXS com token privado do tunel.
-    # Sem isso o Geyser nao anuncia o servidor no endpoint do playit e o Bedrock mobile falha (Terracotta/erro de conexao).
+    # Playit NetherNet: signaling externo (NXS) + endereco publico UDP do tunel.
+    # Sem o token privado do tunel, o Geyser nao registra no signaling do playit e o Bedrock mobile falha.
     geyser_nxs_token = os.environ.get("GEYSER_NXS_TOKEN", "").strip()
-    geyser_nxs_endpoint = os.environ.get("GEYSER_NXS_ENDPOINT", "https://agent.warden.cloud").strip()
-    if geyser_transport in {"nethernet", "both"} and geyser_nxs_token:
+    geyser_nxs_endpoint = os.environ.get("GEYSER_NXS_ENDPOINT", "https://nethernet.playit.gg").strip()
+    geyser_advertise = [a.strip() for a in os.environ.get(
+        "GEYSER_ADVERTISE_ADDRESSES", "147.185.221.221:38821"
+    ).split(",") if a.strip()]
+    if geyser_transport in {"nethernet", "both"}:
         for path, value in (
             (("bedrock", "signaling", "mode"), "nxs"),
-            (("bedrock", "signaling", "nxs", "token"), geyser_nxs_token),
+            (("bedrock", "signaling", "stun-discovery"), "false"),
             (("bedrock", "signaling", "nxs", "endpoint"), geyser_nxs_endpoint),
         ):
             try:
                 if set_yaml_scalar(geyser, path, value):
-                    label = "***" if path[-1] == "token" else value
-                    changed.append(f"Geyser {'/'.join(path)}={label}")
+                    changed.append(f"Geyser {'/'.join(path)}={value}")
             except Exception as exc:
                 log(f"AVISO: nao foi possivel ajustar Geyser {'.'.join(path)}: {exc}")
-    elif geyser_transport in {"nethernet", "both"} and not geyser_nxs_token:
-        log("AVISO: GEYSER_NXS_TOKEN nao definido; Bedrock mobile (NetherNet/playit) pode falhar ate configurar o token do tunel.")
+        try:
+            if set_yaml_list(geyser, ("bedrock", "signaling", "advertise-addresses"), geyser_advertise):
+                changed.append("Geyser bedrock.signaling.advertise-addresses=" + ",".join(geyser_advertise))
+        except Exception as exc:
+            log(f"AVISO: nao foi possivel ajustar advertise-addresses: {exc}")
+        if geyser_nxs_token:
+            try:
+                if set_yaml_scalar(geyser, ("bedrock", "signaling", "nxs", "token"), geyser_nxs_token):
+                    changed.append("Geyser bedrock.signaling.nxs.token=***")
+            except Exception as exc:
+                log(f"AVISO: nao foi possivel ajustar token NXS: {exc}")
+        else:
+            # mantem token ja gravado no config; so avisa se estiver vazio
+            try:
+                raw = geyser.read_text(encoding="utf-8", errors="replace")
+                has_token = re.search(r"(?m)^\s+token:\s*['\"]?[^'\"\s][^'\"]*['\"]?\s*$", raw)
+                if not has_token:
+                    log("AVISO: GEYSER_NXS_TOKEN nao definido e token vazio no Geyser; Bedrock mobile (NetherNet/playit) pode falhar.")
+            except OSError:
+                pass
 
     ea_main = CONFIG_DIR / "EasyAuth" / "main.conf"
     for key, value in (
